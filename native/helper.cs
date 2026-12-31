@@ -107,7 +107,7 @@ static class Program
             case "screenshot": return Screenshot(a.Int("maxWidth", 1280));
             case "info": return Info(Find(a.Int("element", 0)));
             case "at": return Info(AutomationElement.FromPoint(new System.Windows.Point(a.Int("x", 0), a.Int("y", 0))));
-            case "focused": return Info(AutomationElement.FocusedElement);
+            case "focused": return Field(AutomationElement.FocusedElement);
             case "click": return Click(a);
             case "clickAt": Expect(a); MouseClick(a.Int("x", 0), a.Int("y", 0), a.Str("button"), a.Bool("double")); return "pointer";
             case "focusElement": Expect(a); Find(a.Int("element", 0)).SetFocus(); return true;
@@ -325,6 +325,25 @@ static class Program
         d["role"] = c.ControlType.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
         d["password"] = c.IsPassword;
         d["pid"] = c.ProcessId;
+        return d;
+    }
+
+    // The focused control, whether it takes text, and how much text it holds. Never the text itself.
+    static object Field(AutomationElement e)
+    {
+        var d = (Dictionary<string, object>)Info(e);
+        d["editable"] = false;
+        if (e == null || (bool)d["password"]) return d;
+        var type = e.Current.ControlType;
+        object p;
+        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p))
+        {
+            var v = ((ValuePattern)p).Current;
+            d["editable"] = !v.IsReadOnly && (type == ControlType.Edit || type == ControlType.Document || type == ControlType.ComboBox);
+            d["length"] = (v.Value ?? "").Length;
+        }
+        if (type == ControlType.Document && e.TryGetCurrentPattern(TextPattern.Pattern, out p))
+            d["length"] = ((TextPattern)p).DocumentRange.GetText(-1).TrimEnd('\r', '\n').Length;
         return d;
     }
 

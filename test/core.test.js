@@ -43,18 +43,21 @@ test('safety: risky actions are held, ordinary ones are not', () => {
 
 function fakeDesktop(over = {}) {
   const log = [];
+  let length = over.length || 0;
   let opened = false;
   return {
     apps, log,
     async call(cmd, args = {}) {
       log.push([cmd, args]);
-      if (over[cmd]) return over[cmd](args);
+      if (typeof over[cmd] === 'function') return over[cmd](args);
       switch (cmd) {
         case 'launch': opened = true; return true;
         case 'windows': return opened ? [{ hwnd: 7, title: 'Untitled - Notepad', process: 'notepad' }] : [];
         case 'active': return { hwnd: 7, title: 'Untitled - Notepad', process: 'notepad' };
         case 'info': return { name: args.element === 2 ? 'Delete all' : 'File' };
-        case 'focused': return { name: '' };
+        case 'focused': return { name: '', editable: true, pid: 1, length };
+        case 'type': length += args.text.length; return true;
+        case 'key': if (args.keys === 'ctrl+n') length = 0; return true;
         case 'screenshot': return { data: 'AAAA', width: 1280, height: 720, originX: -2560, originY: 0, screenWidth: 2560, screenHeight: 1440 };
         case 'snapshot': return { title: 'Untitled - Notepad', process: 'notepad', elements: [{ id: 1, role: 'button', name: 'File' }] };
       }
@@ -73,6 +76,19 @@ test('agent: instant request never calls the AI and types only once the app is i
   const order = desktop.log.map((l) => l[0]);
   assert.ok(order.indexOf('focus') < order.indexOf('type'));
   assert.deepEqual(desktop.did('type'), [{ hwnd: 7, text: 'hello' }]);
+});
+
+test('agent: opening an app never types into a document that already has text', async () => {
+  const desktop = fakeDesktop({ length: 200 });
+  await new Agent({ desktop, ai: {}, approve: () => assert.fail() }).run('open notepad and type hello');
+  const order = desktop.log.map((l) => l[0]);
+  assert.equal(desktop.did('key')[0].keys, 'ctrl+n');
+  assert.ok(order.indexOf('key') < order.indexOf('type'));
+});
+
+test('agent: says so when text did not arrive', async () => {
+  const desktop = fakeDesktop({ type: () => true });
+  await assert.rejects(new Agent({ desktop, ai: {}, approve: () => assert.fail() }).run('open notepad and type hello'), /did not arrive/);
 });
 
 test('agent: a declined action is not performed and later calls are skipped', async () => {

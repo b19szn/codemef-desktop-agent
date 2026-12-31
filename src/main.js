@@ -166,7 +166,12 @@ else {
     handle('resize', (h) => { win.setFocusable(!running); place(Math.min(520, Math.max(72, Math.ceil(h)))); });
     handle('hide', () => win.hide());
     // Windows' own voice typing writes into the bar, so no audio goes through this app.
-    handle('dictate', () => desktop.call('key', { keys: 'win+h' }));
+    handle('dictate', async () => {
+      if (!win.isFocused()) win.focus();
+      const failed = await ready;
+      if (failed) throw new Error(failed.error);
+      return desktop.call('key', { keys: 'win+h' });
+    });
 
     createWindow();
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'ui', 'icon.png')).resize({ width: 16, height: 16 }));

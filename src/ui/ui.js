@@ -43,8 +43,9 @@ $('signInButton').onclick = async () => {
 
 $('ask').onsubmit = async (e) => {
   e.preventDefault();
+  stopListening();
   const text = $('text').value.trim();
-  if (!text) return;
+  if (!text) { $('text').focus(); return; }
   say('');
   working = true;
   $('status').textContent = 'Working';
@@ -59,7 +60,36 @@ $('ask').onsubmit = async (e) => {
 $('stop').onclick = () => api.stop();
 $('allow').onclick = () => api.answer(true);
 $('deny').onclick = () => api.answer(false);
-$('mic').onclick = () => { $('text').focus(); api.dictate(); };
+
+// Windows voice typing writes into the box. When the words stop coming, run them.
+const PAUSE = 1800;
+let listening = null;
+function stopListening() {
+  if (!listening) return;
+  clearTimeout(listening);
+  listening = null;
+  $('mic').textContent = 'Speak';
+  $('text').placeholder = HINT;
+}
+const HINT = $('text').placeholder;
+$('mic').onclick = async () => {
+  if (listening) { stopListening(); return api.dictate(); }
+  say('');
+  closeSettings();
+  $('text').value = '';
+  $('text').placeholder = 'Speak now. It runs when you stop.';
+  $('text').focus();
+  $('mic').textContent = 'Cancel';
+  listening = setTimeout(() => { stopListening(); say('I did not hear anything. Check your microphone, or type instead.', true); }, 15000);
+  try { await api.dictate(); } catch { stopListening(); say('Voice typing could not start. Type instead.', true); }
+};
+$('text').oninput = () => {
+  if (!listening) return;
+  clearTimeout(listening);
+  listening = setTimeout(() => $('ask').requestSubmit(), PAUSE);
+};
+// Correcting the text by hand means the user wants to press Run themselves.
+$('text').onkeydown = (e) => { if (['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(e.key)) stopListening(); };
 $('signOut').onclick = () => api.signOut();
 $('askAlways').onchange = (e) => api.settings({ askAlways: e.target.checked });
 $('model').onchange = (e) => api.settings({ model: e.target.value });

@@ -19,7 +19,12 @@ class Agent {
     this.signal = signal;
     const steps = parse(request, this.desktop.apps);
     if (steps) {
-      for (const step of steps) await this.instant(step);
+      let opened = null;
+      for (const step of steps) {
+        if (step.do === 'type' && opened) await this.typeInNewApp(step, opened);
+        else await this.instant(step);
+        opened = step.do === 'app' ? step.name : null;
+      }
       return { text: 'Done.', instant: true };
     }
     return { text: await this.think(request), instant: false };
@@ -67,6 +72,42 @@ class Agent {
       if (win) return d.call('focus', { hwnd: win.hwnd });
     }
     throw new Error(`${name} did not open in time.`);
+  }
+
+  // Waits for the app to be ready for text, keeps existing documents untouched,
+  // and checks that the text arrived.
+  async typeInNewApp(step, name) {
+    const d = this.desktop;
+    this.status(`Waiting for ${name}`);
+    const field = () => d.call('focused').catch(() => ({}));
+    const settle = async (ok) => {
+      let last = null;
+      for (let i = 0; i < 40; i++) {
+        const f = await field();
+        // Twice the same, so a window that is still loading its content does not count as ready.
+        if (f.editable && ok(f) && last && last.length === f.length && last.pid === f.pid) return f;
+        last = f.editable ? f : null;
+        await this.sleep(200);
+      }
+      return null;
+    };
+    let ready = await settle(() => true);
+    if (!ready) throw new Error(`${name} opened, but it has no text box ready to type in.`);
+    if (ready.length > 0) {
+      if (/^notepad(\+\+)?$/i.test(name)) {
+        await this.act({ do: 'key', keys: 'ctrl+n' });
+        ready = await settle((f) => f.length === 0);
+        if (!ready) throw new Error(`${name} did not open a new page, so nothing was typed.`);
+      } else if (!(await this.approve(`Add to the text already in ${name}`))) return;
+    }
+    this.status('Typing');
+    await this.act(step);
+    for (let i = 0; i < 10; i++) {
+      await this.sleep(100);
+      const f = await field();
+      if (f.length > ready.length) return;
+    }
+    throw new Error(`${name} opened, but the text did not arrive.`);
   }
 
   // Every click, keystroke and typed character goes through here.
