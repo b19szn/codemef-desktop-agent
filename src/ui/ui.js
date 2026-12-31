@@ -35,7 +35,7 @@ $('signInButton').onclick = async () => {
   signingIn = true;
   say('');
   $('signInButton').textContent = 'Cancel';
-  $('signinText').textContent = 'Opening Codemef in your browser';
+  $('signinText').textContent = 'Press Connect on the Codemef page in your browser.';
   const r = await api.signIn();
   signingIn = false;
   if (r.error) { say(r.error, true); apply(await api.state()); }
@@ -69,15 +69,14 @@ $('gear').onclick = async () => {
   $('gear').setAttribute('aria-expanded', String(open));
   if (!open) return;
   const want = $('model').dataset.want;
-  const ids = await api.models();
-  $('model').replaceChildren(new Option('Chosen by Codemef', ''), ...ids.map((id) => new Option(id, id)));
-  $('model').value = ids.includes(want) ? want : '';
+  const models = await api.models();
+  $('model').replaceChildren(new Option('Chosen by Codemef', ''), ...models.map((m) => new Option(m.name, m.id)));
+  $('model').value = models.some((m) => m.id === want) ? want : '';
 };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !working) api.hide(); });
 
 api.on('state', apply);
 api.on('status', (s) => { $('status').textContent = s; });
-api.on('code', (c) => { $('signinText').textContent = `Check that your browser shows this code: ${c}`; });
 api.on('approval', (reason) => { $('approval').hidden = !reason; $('reason').textContent = reason ? `${reason}?` : ''; });
 api.on('shown', () => { if (signedIn) { $('text').focus(); $('text').select(); } });
 

@@ -17,7 +17,7 @@ find the invoice in my downloads and open it
 
 The first two run on your PC without waiting for an AI. The third is handed to the AI, which reads the window, clicks and types until it is done.
 
-> **Status: early preview.** Desktop sign-in is not switched on at codemef.com yet, so for now you can run the app only against the included mock server. Star or watch this repo to hear when it opens.
+> **Early preview.** Expect rough edges, and please [report them](https://github.com/b19szn/codemef-desktop-agent/issues).
 
 ## What makes it different
 
@@ -28,9 +28,15 @@ The first two run on your PC without waiting for an AI. The third is handed to t
 - **It never types into password fields.**
 - **No API keys.** Your [Codemef](https://codemef.com) account supplies the AI.
 
-## Do I need a Codemef account?
+## You need a Codemef account
 
-Yes. The code is open source, and the AI behind it is the Codemef service. You sign in through your browser, and the app never sees your password. [Create an account](https://codemef.com/register).
+The app's code is open source. The AI behind it is the Codemef service, which checks your account on every request.
+
+1. [Create a Codemef account](https://codemef.com/register).
+2. Start the app and press **Sign in**. Your browser opens codemef.com.
+3. Press **Connect**. The app never sees your password.
+
+AI requests count toward your Codemef plan. One task usually takes several requests, because the AI looks again after each step.
 
 ## Run it from source
 
@@ -40,15 +46,10 @@ You need Windows 10 or 11 and Node.js 22 or later. The native helper is compiled
 git clone https://github.com/b19szn/codemef-desktop-agent
 cd codemef-desktop-agent
 npm install
-npm run mock      # first terminal: a stand-in for the Codemef server
+npm start
 ```
 
-```powershell
-$env:CODEMEF_URL = "http://127.0.0.1:8787"
-npm start         # second terminal
-```
-
-The instant commands work fully with the mock server. AI requests get a fixed reply.
+To develop without using your plan, run `npm run mock` in another terminal and set `$env:CODEMEF_URL = "http://127.0.0.1:8787"` before `npm start`. AI requests then get a fixed reply.
 
 ## What leaves your PC
 
@@ -57,7 +58,7 @@ The instant commands work fully with the mock server. AI requests get a fixed re
 | Instant commands | Nothing, apart from a site or search you ask it to open |
 | AI requests | Your request, the text of the active window and sometimes a screenshot go to Codemef |
 | Voice | The Speak button opens Windows voice typing, which Microsoft handles |
-| Sign-in | A token, encrypted for your Windows account |
+| Sign-in key | Sent only to Codemef. On your PC it is encrypted for your Windows account |
 
 More in [SECURITY.md](SECURITY.md).
 

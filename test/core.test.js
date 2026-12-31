@@ -5,7 +5,7 @@ const { parse } = require('../src/core/instant');
 const { assess } = require('../src/core/safety');
 const { Agent, Stopped } = require('../src/core/agent');
 const { Codemef } = require('../src/core/codemef');
-const { createMock } = require('../scripts/mock-server');
+const { createMock, KEY } = require('../scripts/mock-server');
 
 const apps = [{ name: 'Notepad', appId: 'np' }, { name: 'Notepad++', appId: 'npp' }, { name: 'Google Chrome', appId: 'gc' }, { name: 'WhatsApp', appId: 'wa' }];
 
@@ -109,24 +109,74 @@ test('agent: refuses addresses that are not web pages', async () => {
   assert.match(ai.seen[1].at(-1).content, /Only http/);
 });
 
-test('codemef: sign in, use, sign out', async (t) => {
-  const server = createMock();
+async function mock(t, options) {
+  const server = createMock(options);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const c = new Codemef({ baseUrl: `http://127.0.0.1:${server.address().port}` });
-  await assert.rejects(c.chat({ messages: [] }), { status: 401 });
-  let shown;
-  const user = await c.signIn({ onCode: (x) => { shown = x; }, wait: async () => {} });
-  assert.equal(shown.code, 'MOCK-1234');
-  assert.equal(user.email, 'test@example.com');
-  assert.match((await c.chat({ messages: [] })).content, /mock/);
-  const old = c.token;
-  await c.signOut();
-  c.token = old;
-  await assert.rejects(c.chat({ messages: [] }), { status: 401 });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { server, client: new Codemef({ baseUrl: `http://127.0.0.1:${server.address().port}` }) };
+}
+
+test('codemef: nothing works without an account', async (t) => {
+  const { client, server } = await mock(t);
+  await assert.rejects(client.chat({ messages: [] }), { status: 401 });
+  client.token = 'codemef_revoked_or_made_up_key';
+  await assert.rejects(client.chat({ messages: [{ role: 'user', content: 'hi' }] }), { status: 401 });
+  await assert.rejects(client.models(), { status: 401 });
+  assert.equal(server.seen.length, 0);
 });
 
-test('codemef: rejects a sign-in page on another site', async () => {
-  const fetch = async () => new Response(JSON.stringify({ device_code: 'd', user_code: 'u', verification_url: 'https://evil.example/x' }));
-  await assert.rejects(new Codemef({ baseUrl: 'https://codemef.com', fetch }).signIn({ onCode: () => assert.fail() }), /not on Codemef/);
+test('codemef: sign in through the browser, then sign out', async (t) => {
+  const { client } = await mock(t);
+  let landed;
+  const user = await client.signIn({ open: (url) => { landed = fetch(url); } });
+  const page = await landed;
+  assert.equal(new URL(page.url).pathname + new URL(page.url).search, '/done');
+  assert.deepEqual(user, { name: 'Test User', email: 'test@example.com' });
+  assert.equal(client.token, KEY);
+  assert.equal((await client.models())[0].id, 'mock-model');
+  client.signOut();
+  await assert.rejects(client.models(), { status: 401 });
+});
+
+test('codemef: sign-in ignores replies with the wrong state, and can be cancelled', async (t) => {
+  const { client } = await mock(t);
+  const stop = new AbortController();
+  await assert.rejects(client.signIn({
+    signal: stop.signal,
+    open: async (url) => {
+      const port = new URL(url).searchParams.get('port');
+      const res = await fetch(`http://127.0.0.1:${port}/callback?state=wrong&key=${KEY}`);
+      assert.equal(res.status, 400);
+      stop.abort();
+    },
+  }), /cancelled/);
+  assert.equal(client.token, null);
+});
+
+test('codemef: a full AI task, with tools and a screenshot, over the real wire format', async (t) => {
+  const { client, server } = await mock(t, { reply: (_body, n) => [
+    [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'a', name: 'look', input: {} }, { type: 'tool_use', id: 'b', name: 'type_text', input: { text: 'hi' } }],
+    [{ type: 'text', text: 'All done.' }],
+  ][n - 1] });
+  client.token = KEY;
+  const desktop = fakeDesktop();
+  const r = await new Agent({ desktop, ai: client, approve: async () => true }).run('say hi in my note');
+  assert.equal(r.text, 'All done.');
+  assert.equal(desktop.did('type')[0].text, 'hi');
+  const [first, second] = server.seen;
+  assert.equal(first.model, 'auto');
+  assert.ok(first.system && first.tools.every((x) => x.name && x.input_schema));
+  assert.deepEqual(second.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+  assert.deepEqual(second.messages[2].content.map((b) => b.type), ['tool_result', 'tool_result', 'text', 'image']);
+});
+
+test('codemef: plan messages are shown, and a cut-off reply is retried but never acted on', async (t) => {
+  const limit = await mock(t, { reply: () => ({ status: 403, body: { error: { message: 'Free plan limit reached.' } } }) });
+  limit.client.token = KEY;
+  await assert.rejects(limit.client.chat({ messages: [{ role: 'user', content: 'x' }] }), /Free plan limit reached/);
+  assert.equal(limit.server.seen.length, 1);
+  const cut = await mock(t, { reply: () => [{ type: 'tool_use', id: 'a', name: 'click', input: { element: 1 } }, { type: 'cut' }] });
+  cut.client.token = KEY;
+  await assert.rejects(cut.client.chat({ messages: [{ role: 'user', content: 'x' }] }), /dropped/);
+  assert.equal(cut.server.seen.length, 2);
 });

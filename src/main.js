@@ -61,8 +61,8 @@ function stop() {
   if (answer) answer(false);
 }
 
-async function signOutLocally() {
-  codemef.token = null;
+async function signOut() {
+  codemef.signOut();
   settings.user = null;
   await save();
   send('state', state());
@@ -93,7 +93,7 @@ async function run(text) {
     return await agent.run(text, mine.signal);
   } catch (e) {
     if (e instanceof Stopped || mine.signal.aborted) return { text: 'Stopped.' };
-    if (e.status === 401) await signOutLocally();
+    if (e.status === 401) await signOut();
     return { error: e.message };
   } finally {
     running = null;
@@ -107,7 +107,7 @@ async function signIn() {
   try {
     settings.user = await codemef.signIn({
       signal: mine.signal,
-      onCode: ({ code, url }) => { send('code', code); shell.openExternal(url); },
+      open: (url) => shell.openExternal(url),
     });
     await save();
     send('state', state());
@@ -156,8 +156,8 @@ else {
     handle('answer', (yes) => { if (answer) answer(yes === true); });
     handle('signIn', signIn);
     handle('cancelSignIn', () => { if (signingIn) signingIn.abort(); });
-    handle('signOut', async () => { await codemef.signOut().catch(() => {}); await signOutLocally(); });
-    handle('models', () => codemef.models().then((m) => m.map((x) => x.id), () => []));
+    handle('signOut', signOut);
+    handle('models', () => codemef.models().then((m) => m.map((x) => ({ id: x.id, name: x.display_name || x.id })), () => []));
     handle('settings', async (s) => {
       if ('model' in s) codemef.model = settings.model = s.model || null;
       if ('askAlways' in s) settings.askAlways = !!s.askAlways;
@@ -180,7 +180,8 @@ else {
     tray.on('click', show);
     if (!globalShortcut.register(HOTKEY, toggle)) send('status', 'Ctrl+Shift+Space is used by another app. Open Codemef from the tray.');
 
-    if (codemef.token) codemef.me().then(async (u) => { settings.user = u; await save(); send('state', state()); }, (e) => (e.status === 401 ? signOutLocally() : null));
+    // A key revoked on codemef.com, or a closed account, signs this PC out.
+    if (codemef.token) codemef.models().catch((e) => (e.status === 401 ? signOut() : null));
   });
   app.on('before-quit', () => { app.isQuitting = true; });
   app.on('will-quit', () => { globalShortcut.unregisterAll(); if (desktop) desktop.stop(); });
