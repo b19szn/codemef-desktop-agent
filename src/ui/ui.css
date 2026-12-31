@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --bg: #fffaf6; --ink: #2b1f1a; --soft: #75625a; --line: #ead9cf; --brand: #b9502d; --on: #fff; --field: #f6ece5; }
+@media (prefers-color-scheme: dark) { :root { --bg: #241b18; --ink: #f7ece6; --soft: #bda79d; --line: #47362f; --brand: #e08a6a; --on: #241b18; --field: #342823; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: transparent; font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); overflow: hidden; }
+#card { background: var(--bg); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+p { margin: 0; overflow-wrap: anywhere; }
+.bar { display: flex; align-items: center; gap: 10px; min-height: 70px; padding: 12px 14px; }
+.bar p { flex: 1; }
+.bar img { width: 36px; height: 36px; -webkit-app-region: drag; }
+#text { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 17px; padding: 8px 4px; outline: none; }
+#text::placeholder { color: var(--soft); }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 8px 14px; background: var(--brand); color: var(--on); cursor: pointer; }
+button.quiet { background: var(--field); color: var(--ink); font-weight: 500; }
+:is(button, select, input[type=checkbox]):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+#settings, #approval, #message { padding: 14px 18px; border-bottom: 1px solid var(--line); }
+#message { max-height: 200px; overflow-y: auto; white-space: pre-wrap; user-select: text; }
+#message.error { color: var(--brand); }
+#settings { display: grid; gap: 12px; justify-items: start; }
+#settings select { font: inherit; margin-left: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: inherit; }
+#account { color: var(--soft); }
+#reason { font-weight: 600; margin-bottom: 12px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
+.row { display: flex; gap: 8px; }
+.busy { animation: breathe 1.4s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .busy { animation: none; } }

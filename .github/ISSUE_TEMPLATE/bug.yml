@@ -1,0 +1,8 @@
+name: Bug report
+description: Something did not work
+labels: [bug]
+body:
+  - { type: textarea, attributes: { label: What did you ask it to do?, description: Leave out anything private. }, validations: { required: true } }
+  - { type: textarea, attributes: { label: What happened, and what did you expect? }, validations: { required: true } }
+  - { type: input, attributes: { label: App it was controlling } }
+  - { type: input, attributes: { label: "Windows version, number of monitors and display scaling" }, validations: { required: true } }

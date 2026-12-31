@@ -1,0 +1,47 @@
+{
+  "name": "codemef-desktop-agent",
+  "productName": "Codemef Desktop Agent",
+  "version": "0.1.0",
+  "description": "Open-source Skydive alternative for Windows. Tell your PC what to do, and simple commands run instantly. Works with your Codemef account.",
+  "license": "Apache-2.0",
+  "author": "Codemef",
+  "homepage": "https://codemef.com",
+  "main": "src/main.js",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:helper": "node scripts/build-helper.js",
+    "start": "npm run build:helper && electron .",
+    "mock": "node scripts/mock-server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:desktop": "npm run build:helper && node test/desktop.manual.js",
+    "dist": "npm run build:helper && electron-builder --win --x64 --publish never"
+  },
+  "build": {
+    "appId": "com.codemef.desktopagent",
+    "files": [
+      "src/**/*",
+      "LICENSE",
+      "NOTICE"
+    ],
+    "extraResources": [
+      {
+        "from": "build/codemef-helper.exe",
+        "to": "codemef-helper.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "src/ui/icon.png"
+    },
+    "artifactName": "Codemef-Desktop-Agent-${version}-Setup.${ext}"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  }
+}

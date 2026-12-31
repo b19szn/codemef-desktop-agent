@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'">
+<title>Codemef Desktop Agent</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<main id="card">
+  <section id="settings" hidden>
+    <p id="account"></p>
+    <label>AI model <select id="model"><option value="">Chosen by Codemef</option></select></label>
+    <label class="check"><input type="checkbox" id="askAlways"> Ask me before every action</label>
+    <button id="signOut" class="quiet">Sign out</button>
+  </section>
+  <p id="message" role="status" hidden></p>
+  <section id="approval" hidden>
+    <p id="reason"></p>
+    <div class="row"><button id="allow">Allow once</button><button id="deny" class="quiet">Don't allow</button></div>
+  </section>
+  <section id="signin" class="bar" hidden>
+    <img src="icon.png" alt="">
+    <p id="signinText">Sign in with your Codemef account to start.</p>
+    <button id="signInButton">Sign in</button>
+  </section>
+  <form id="ask" class="bar" hidden>
+    <img src="icon.png" alt="">
+    <input id="text" autocomplete="off" spellcheck="false" aria-label="What should your PC do?" placeholder="Open Notepad and type hello">
+    <button type="button" id="mic" class="quiet">Speak</button>
+    <button type="button" id="gear" class="quiet" aria-expanded="false">Settings</button>
+  </form>
+  <section id="working" class="bar" hidden>
+    <img src="icon.png" alt="" class="busy">
+    <p id="status" role="status">Working</p>
+    <button id="stop">Stop</button>
+  </section>
+</main>
+<script src="ui.js"></script>
+</body>
+</html>

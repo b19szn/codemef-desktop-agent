@@ -1,0 +1,5 @@
+name: Idea
+description: Suggest a command or feature
+labels: [enhancement]
+body:
+  - { type: textarea, attributes: { label: What would you like to be able to do? }, validations: { required: true } }
