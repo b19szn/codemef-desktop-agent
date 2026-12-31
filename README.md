@@ -7,7 +7,7 @@
   <a href="CONTRIBUTING.md"><img alt="Pull requests welcome" src="https://img.shields.io/badge/PRs-welcome-b9502d"></a>
 </p>
 
-Press **Ctrl+Shift+Space**, say what you want, and your PC does it.
+Press **Ctrl+Shift+Space** and say what you want. Your PC does it, then listens for the next thing.
 
 ```
 open notepad and type hello
@@ -57,7 +57,7 @@ To develop without using your plan, run `npm run mock` in another terminal and s
 |---|---|
 | Instant commands | Nothing, apart from a site or search you ask it to open |
 | AI requests | Your request, the text of the active window and sometimes a screenshot go to Codemef |
-| Voice | The Speak button opens Windows voice typing, which Microsoft handles |
+| Voice | Speech uses Windows voice typing, which Microsoft handles. It starts when you open the bar and stops when the bar closes |
 | Sign-in key | Sent only to Codemef. On your PC it is encrypted for your Windows account |
 
 More in [SECURITY.md](SECURITY.md).

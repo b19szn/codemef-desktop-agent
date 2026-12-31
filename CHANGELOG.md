@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Ctrl+Shift+Space starts listening at once, and Codemef listens again after each spoken command. Settings can turn this off.
+
 ## 0.1.1
 
 - Speak now runs the command when you stop talking, and there is a Run button.

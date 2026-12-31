@@ -12,7 +12,7 @@ const WIDTH = 620;
 const BASE = (!app.isPackaged && process.env.CODEMEF_URL) || 'https://codemef.com';
 
 let win, tray, desktop, codemef, running, signingIn, answer;
-let settings = { user: null, model: null, askAlways: false };
+let settings = { user: null, model: null, askAlways: false, autoListen: true };
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
@@ -36,24 +36,24 @@ async function save() {
 }
 
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
-const state = () => ({ signedIn: !!codemef.token, user: settings.user, model: settings.model, askAlways: settings.askAlways, hotkey: 'Ctrl+Shift+Space' });
+const state = () => ({ signedIn: !!codemef.token, user: settings.user, model: settings.model, askAlways: settings.askAlways, autoListen: settings.autoListen });
 
 function place(height = 72) {
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   win.setBounds({ x: Math.round(area.x + (area.width - WIDTH) / 2), y: area.y + area.height - height - 24, width: WIDTH, height });
 }
 
-function show() {
+function show({ listen = false } = {}) {
   win.setFocusable(true);
   place(win.getBounds().height);
   win.show();
   win.focus();
-  send('shown');
+  send('shown', listen && settings.autoListen);
 }
 
 function toggle() {
   if (running) return stop();
-  if (win.isVisible() && win.isFocused()) win.hide(); else show();
+  if (win.isVisible() && win.isFocused()) win.hide(); else show({ listen: true });
 }
 
 function stop() {
@@ -137,13 +137,14 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
+  win.on('hide', () => send('hidden'));
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.once('ready-to-show', show);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => win && show());
+  app.on('second-instance', () => win && !running && show({ listen: true }));
   app.whenReady().then(async () => {
     await load();
     const helper = app.isPackaged ? path.join(process.resourcesPath, 'codemef-helper.exe') : path.join(__dirname, '..', 'build', 'codemef-helper.exe');
@@ -161,15 +162,22 @@ else {
     handle('settings', async (s) => {
       if ('model' in s) codemef.model = settings.model = s.model || null;
       if ('askAlways' in s) settings.askAlways = !!s.askAlways;
+      if ('autoListen' in s) settings.autoListen = !!s.autoListen;
       await save();
     });
     handle('resize', (h) => { win.setFocusable(!running); place(Math.min(520, Math.max(72, Math.ceil(h)))); });
     handle('hide', () => win.hide());
+    // Voice typing ends when its window loses focus. That is more certain than its on and off key.
+    handle('quiet', () => { win.hide(); show(); });
     // Windows' own voice typing writes into the bar, so no audio goes through this app.
     handle('dictate', async () => {
-      if (!win.isFocused()) win.focus();
       const failed = await ready;
       if (failed) throw new Error(failed.error);
+      if (running) return false;
+      if (!win.isVisible()) win.show();
+      // Voice typing goes to the window in front, so make certain that is the bar.
+      await desktop.call('focus', { hwnd: Number(win.getNativeWindowHandle().readBigUInt64LE()) });
+      win.webContents.focus();
       return desktop.call('key', { keys: 'win+h' });
     });
 
@@ -177,12 +185,12 @@ else {
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'ui', 'icon.png')).resize({ width: 16, height: 16 }));
     tray.setToolTip('Codemef Desktop Agent');
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Open (Ctrl+Shift+Space)', click: show },
+      { label: 'Open (Ctrl+Shift+Space)', click: () => show({ listen: true }) },
       { label: 'Stop', click: stop },
       { type: 'separator' },
       { label: 'Quit', click: () => { app.isQuitting = true; app.quit(); } },
     ]));
-    tray.on('click', show);
+    tray.on('click', () => show({ listen: true }));
     if (!globalShortcut.register(HOTKEY, toggle)) send('status', 'Ctrl+Shift+Space is used by another app. Open Codemef from the tray.');
 
     // A key revoked on codemef.com, or a closed account, signs this PC out.

@@ -27,6 +27,7 @@ static class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int size);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -469,6 +470,8 @@ static class Program
             else if (k.Length > 1 && k[0] == 'f' && int.TryParse(k.Substring(1), out fn) && fn >= 1 && fn <= 24) vks.Add((ushort)(0x6F + fn));
             else throw new HelperException("Unknown key \"" + k + "\".");
         }
+        // If the user is still holding a shortcut, its keys would mix with these. Wait for them to let go.
+        for (int i = 0; i < 100 && new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(m => (Native.GetAsyncKeyState(m) & 0x8000) != 0); i++) Thread.Sleep(20);
         var list = new List<Native.INPUT>();
         foreach (var v in vks) list.Add(K(v, 0, Extended.Contains(v) ? 1u : 0u));
         for (int i = vks.Count - 1; i >= 0; i--) list.Add(K(vks[i], 0, (Extended.Contains(vks[i]) ? 1u : 0u) | 2u));

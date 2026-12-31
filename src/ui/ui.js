@@ -22,6 +22,7 @@ function say(text, error = false) {
 function apply(s) {
   signedIn = s.signedIn;
   $('askAlways').checked = s.askAlways;
+  $('autoListen').checked = s.autoListen;
   $('account').textContent = s.user ? `Signed in as ${s.user.email || s.user.name}` : 'Signed in';
   $('model').dataset.want = s.model || '';
   $('signInButton').textContent = 'Sign in';
@@ -43,9 +44,11 @@ $('signInButton').onclick = async () => {
 
 $('ask').onsubmit = async (e) => {
   e.preventDefault();
+  const spoken = !!listening;
   stopListening();
   const text = $('text').value.trim();
   if (!text) { $('text').focus(); return; }
+  if (spoken && DONE.test(text)) { $('text').value = ''; return api.hide(); }
   say('');
   working = true;
   $('status').textContent = 'Working';
@@ -55,6 +58,7 @@ $('ask').onsubmit = async (e) => {
   if (r.error) say(r.error, true);
   else { say(r.instant ? '' : r.text); $('text').value = ''; }
   draw();
+  if (spoken && $('autoListen').checked && r.text !== 'Stopped.') listen({ again: true });
 };
 
 $('stop').onclick = () => api.stop();
@@ -63,6 +67,8 @@ $('deny').onclick = () => api.answer(false);
 
 // Windows voice typing writes into the box. When the words stop coming, run them.
 const PAUSE = 1800;
+const HINT = $('text').placeholder;
+const DONE = /^(stop( listening)?|cancel|never ?mind|that'?s all|(no )?thank(s| you))[.!]?$/i;
 let listening = null;
 function stopListening() {
   if (!listening) return;
@@ -71,27 +77,37 @@ function stopListening() {
   $('mic').textContent = 'Speak';
   $('text').placeholder = HINT;
 }
-const HINT = $('text').placeholder;
-$('mic').onclick = async () => {
-  if (listening) { stopListening(); return api.dictate(); }
-  say('');
+// again: listening for a follow-up, so close quietly if there is none.
+async function listen({ again = false } = {}) {
+  if (listening || working || !signedIn) return;
+  if (!again) say('');
   closeSettings();
   $('text').value = '';
-  $('text').placeholder = 'Speak now. It runs when you stop.';
+  $('text').placeholder = again ? 'What next?' : 'Speak now. It runs when you stop.';
   $('text').focus();
   $('mic').textContent = 'Cancel';
-  listening = setTimeout(() => { stopListening(); say('I did not hear anything. Check your microphone, or type instead.', true); }, 15000);
+  listening = setTimeout(() => {
+    stopListening();
+    if (again && $('message').hidden) return api.hide();
+    if (!again) say('I did not hear anything. Check your microphone, or type instead.', true);
+    api.quiet();
+  }, again ? 8000 : 15000);
   try { await api.dictate(); } catch { stopListening(); say('Voice typing could not start. Type instead.', true); }
-};
+}
+$('mic').onclick = () => { if (listening) { stopListening(); $('text').value = ''; api.quiet(); } else listen(); };
 $('text').oninput = () => {
   if (!listening) return;
   clearTimeout(listening);
   listening = setTimeout(() => $('ask').requestSubmit(), PAUSE);
 };
-// Correcting the text by hand means the user wants to press Run themselves.
-$('text').onkeydown = (e) => { if (['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(e.key)) stopListening(); };
+// Typing or editing by hand means the user wants to press Run themselves.
+// Keys that voice typing sends have no physical key code.
+$('text').onkeydown = (e) => {
+  if (e.code && (e.key.length === 1 || ['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight'].includes(e.key)) && !e.ctrlKey) stopListening();
+};
 $('signOut').onclick = () => api.signOut();
 $('askAlways').onchange = (e) => api.settings({ askAlways: e.target.checked });
+$('autoListen').onchange = (e) => api.settings({ autoListen: e.target.checked });
 $('model').onchange = (e) => api.settings({ model: e.target.value });
 $('gear').onclick = async () => {
   const open = $('settings').hidden;
@@ -108,7 +124,13 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !working) api.hid
 api.on('state', apply);
 api.on('status', (s) => { $('status').textContent = s; });
 api.on('approval', (reason) => { $('approval').hidden = !reason; $('reason').textContent = reason ? `${reason}?` : ''; });
-api.on('shown', () => { if (signedIn) { $('text').focus(); $('text').select(); } });
+api.on('shown', (voice) => {
+  if (!signedIn) return;
+  $('text').focus();
+  $('text').select();
+  if (voice) listen();
+});
+api.on('hidden', stopListening);
 
 new ResizeObserver(() => api.resize($('card').offsetHeight)).observe($('card'));
 api.state().then((s) => { apply(s); if (s.signedIn) $('text').focus(); });
