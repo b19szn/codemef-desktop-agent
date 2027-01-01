@@ -29,6 +29,9 @@ static class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int size);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
+    [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
     [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -167,6 +170,7 @@ static class Program
             case "clickAt": Expect(a); MouseClick(a.Int("x", 0), a.Int("y", 0), a.Str("button"), a.Bool("double")); return "pointer";
             case "focusElement": Expect(a); FocusElement(Find(a.Int("element", 0))); return true;
             case "type": return TypeText(a);
+            case "holds": return Holds(a.Str("text"));
             case "key": Expect(a); Key(a.Str("keys")); return true;
             case "voice": return Voice(a.Bool("on"));
             case "scroll": Expect(a); Scroll(a); return true;
@@ -591,15 +595,55 @@ static class Program
     {
         Expect(a);
         RefusePassword();
+        string text = a.Str("text").Replace("\r\n", "\n");
+
+        // Rich text boxes, such as Notepad's, take the whole text at once: exact, and with no autocorrect.
+        var info = new Native.GUITHREADINFO { size = Marshal.SizeOf(typeof(Native.GUITHREADINFO)) };
+        if (Native.GetGUIThreadInfo(0, ref info) && info.focus != IntPtr.Zero
+            && ClassOf(info.focus).StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)
+            && (Native.GetWindowLong(info.focus, -16) & 0x800) == 0) // not read-only
+        {
+            IntPtr done;
+            if (Native.SendMessageTimeout(info.focus, 0x00C2, new IntPtr(1), text.Replace("\n", "\r\n"), 2, 3000, out done) == IntPtr.Zero)
+                throw new HelperException("The app did not respond, so the text may not have arrived.");
+            return true;
+        }
+
+        // Some apps read typed letters late and repeat the newest one if they come all at once.
+        bool fast = a.Bool("fast");
         var list = new List<Native.INPUT>();
-        foreach (char c in a.Str("text").Replace("\r\n", "\n"))
+        if (!fast) Native.timeBeginPeriod(1);
+        try
+        {
+        foreach (char c in text)
         {
             if (c == '\n') { list.Add(K(0x0D, 0, 0)); list.Add(K(0x0D, 0, 2)); }
             else if (c == '\t') { list.Add(K(0x09, 0, 0)); list.Add(K(0x09, 0, 2)); }
             else { list.Add(K(0, c, 4)); list.Add(K(0, c, 6)); }
+            if (fast || char.IsHighSurrogate(c)) continue;
+            if (a.Has("hwnd") && Native.GetForegroundWindow() != new IntPtr(a.Long("hwnd"))) Expect(a);
+            Send(list.ToArray());
+            list.Clear();
+            Thread.Sleep(6);
         }
-        Send(list.ToArray());
+        }
+        finally { if (!fast) Native.timeEndPeriod(1); }
+        if (list.Count > 0) Send(list.ToArray());
         return true;
+    }
+
+    // Does the focused field contain this text? null when the field cannot be read.
+    static object Holds(string text)
+    {
+        var e = AutomationElement.FocusedElement;
+        if (e == null || e.Current.IsPassword) return null;
+        object p;
+        string value = null;
+        if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) value = ((TextPattern)p).DocumentRange.GetText(-1);
+        else if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) value = ((ValuePattern)p).Current.Value;
+        if (string.IsNullOrEmpty(value)) return null;
+        Func<string, string> plain = s => s.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u00a0', ' ');
+        return plain(value).Contains(plain(text));
     }
 
     static readonly Dictionary<string, ushort> Keys = new Dictionary<string, ushort> {

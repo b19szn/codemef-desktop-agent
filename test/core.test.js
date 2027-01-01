@@ -108,6 +108,57 @@ test('context: old or closed windows are forgotten, and the default browser is t
   assert.deepEqual(used, ['https://www.google.com/search?q=dhaka']);
 });
 
+const pad = (hwnd, title, process = 'Notepad', minimized = false) => ({ hwnd, title, process, minimized });
+function windowsDesktop(list, stuck = false) {
+  let open = [...list];
+  const d = fakeDesktop({ windows: () => open, active: () => open[0], window: ({ hwnd, action }) => { if (action === 'close' && !stuck) open = open.filter((w) => w.hwnd !== hwnd); return true; } });
+  d.apps = apps;
+  return d;
+}
+
+test('windows: "close notepad" closes only Notepad, the last used one, with no question', async () => {
+  const list = [pad(1, 'notepad tips - Google Chrome', 'chrome'), pad(2, 'a.txt - Notepad'), pad(3, 'b.txt - Notepad'), pad(4, 'x - Notepad++', 'notepad++')];
+  const go = async (say, context = {}) => {
+    const d = windowsDesktop(list);
+    const r = await new Agent({ desktop: d, ai: {}, approve: () => assert.fail('asked'), context }).run(say);
+    assert.equal(r.instant, true);
+    return d.did('window').map((w) => `${w.action} ${w.hwnd}`);
+  };
+  assert.deepEqual(await go('Close Notepad.'), ['close 2']);
+  assert.deepEqual(await go('close the notepad', { window: list[2], at: Date.now() }), ['close 3']);
+  assert.deepEqual(await go('close all notepad windows'), ['close 2', 'close 3']);
+  assert.deepEqual(await go('quit google chrome'), ['close 1']);
+  assert.deepEqual(await go('minimize notepad++'), ['minimize 4']);
+});
+
+test('windows: not open, unsaved work, and names that are not apps', async () => {
+  const chrome = pad(1, 'News - Google Chrome', 'chrome');
+  await assert.rejects(new Agent({ desktop: windowsDesktop([chrome]), ai: {} }).run('close notepad'), /Notepad is not open/);
+  const r = await new Agent({ desktop: windowsDesktop([pad(2, 'a - Notepad')], true), ai: {} }).run('close notepad');
+  assert.match(r.text, /still open/);
+  assert.equal(r.note, true);
+  const ai = await new Agent({ desktop: windowsDesktop([chrome]), ai: script('Closed the tab.') }).run('close the second tab');
+  assert.equal(ai.text, 'Closed the tab.');
+});
+
+test('windows: the AI may close a window unasked only if the user said so', async () => {
+  const go = async (say) => {
+    let asked = 0;
+    const d = windowsDesktop([pad(2, 'a - Notepad')]);
+    const ai = script([{ id: '1', function: { name: 'close_window', arguments: '{"title":"Notepad"}' } }], 'ok');
+    await new Agent({ desktop: d, ai, approve: async () => { asked++; return false; } }).run(say);
+    return [asked, d.did('window').length];
+  };
+  assert.deepEqual(await go('please now close that text thing'), [0, 1]);
+  assert.deepEqual(await go('tidy up my screen'), [1, 0]);
+});
+
+test('typing: says what was typed, and when the app shows something else', async () => {
+  const go = async (holds) => (await new Agent({ desktop: fakeDesktop({ holds: () => holds }), ai: {} }).run('type my name is Shejar')).text;
+  assert.equal(await go(true), 'Typed: my name is Shejar');
+  assert.match(await go(false), /something different/);
+});
+
 test('safety: risky actions are held, ordinary ones are not', () => {
   assert.ok(assess({ do: 'click' }, { target: 'Send now' }));
   assert.ok(assess({ do: 'click' }, { target: "Don't save" }));

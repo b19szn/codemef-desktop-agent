@@ -56,7 +56,7 @@ $('ask').onsubmit = async (e) => {
   const r = await api.run(text);
   working = false;
   if (r.error) say(r.error, true);
-  else { say(r.instant ? '' : r.text); $('text').value = ''; }
+  else { say(r.instant && !r.note ? '' : r.text); $('text').value = ''; }
   draw();
   if (spoken && $('autoListen').checked && r.text !== 'Stopped.') listen({ again: true });
 };

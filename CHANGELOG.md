@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- Fixed: typed text could arrive garbled, with repeated letters, in Notepad and similar apps. Codemef now also checks the text after typing it.
+- "Close Notepad" closes it at once, without the AI or a question. The same goes for minimize, maximize and restore.
+- After typing, the bar shows what was typed, so a misheard word is easy to spot.
+
 ## 0.1.6
 
 - Each request builds on the last one. A search goes to the window or site Codemef used before, such as the same Chrome window or YouTube.

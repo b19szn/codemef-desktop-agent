@@ -1,5 +1,5 @@
 'use strict';
-const { parse, findApp, siteOf, searchUrl } = require('./instant');
+const { parse, findApp, isWindowOf, siteOf, searchUrl } = require('./instant');
 const { assess } = require('./safety');
 const { TOOLS, SYSTEM, screenText } = require('./tools');
 
@@ -24,20 +24,23 @@ class Agent {
 
   async run(request, signal) {
     this.signal = signal;
+    this.request = request;
+    this.note = '';
     const steps = parse(request, this.desktop.apps);
     if (steps) {
       let opened = null;
       for (const step of steps) {
         // "search Dhaka" right after opening, say, Spotify is about Spotify. The AI can work that out.
         if (step.do === 'search' && !(await this.searchOnWeb(step))) return { text: await this.remember(request, this.think(request)), instant: false };
+        if (step.do === 'window' && step.name && !(await this.namedWindow(step))) return { text: await this.remember(request, this.think(request)), instant: false };
         if (step.do === 'type' && opened) await this.typeInNewApp(step, opened);
-        else if (step.do !== 'search') await this.instant(step);
+        else if (step.do !== 'search' && !(step.do === 'window' && step.name)) await this.instant(step);
         opened = step.do === 'app' ? step.name : null;
         if (step.do === 'app') { this.context.window = await this.desktop.call('active'); this.context.at = Date.now(); }
       }
       const asking = picker(await this.desktop.call('active'));
-      const text = await this.remember(request, asking ? PICK : 'Done.');
-      return { text, instant: !asking };
+      const text = await this.remember(request, asking ? PICK : this.note || 'Done.');
+      return { text, instant: !asking, note: !!this.note };
     }
     return { text: await this.remember(request, this.think(request)), instant: false };
   }
@@ -70,6 +73,36 @@ class Agent {
     return true;
   }
 
+  // Closes, minimizes or maximizes an app by name. The window used last comes first.
+  // Returns false when the name fits no window and no installed app.
+  async namedWindow({ action, name, all }) {
+    const d = this.desktop;
+    const found = (await d.call('windows')).filter((w) => isWindowOf(w, name));
+    if (!found.length) {
+      const app = findApp(name, d.apps);
+      if (app && isWindowOf({ title: app.name, process: '' }, name)) throw new Error(`${app.name} is not open.`);
+      return false;
+    }
+    const last = await this.previous();
+    const one = found.find((w) => last && w.hwnd === last.hwnd) || found.find((w) => !w.minimized) || found[0];
+    for (const w of all ? found : [one]) { this.check(); await this.windowAction(action, w); }
+    return true;
+  }
+
+  // Closing is the same as pressing the window's X, so an app with unsaved work still asks.
+  async windowAction(action, win) {
+    const d = this.desktop;
+    const { hwnd } = win;
+    await d.call('window', { hwnd, action });
+    if (action !== 'close') return;
+    for (let i = 0; i < 20; i++) {
+      await this.sleep(100);
+      if (!(await d.call('windows')).some((w) => w.hwnd === hwnd)) return;
+    }
+    await d.call('focus', { hwnd }).catch(() => {});
+    this.note = 'The window is still open. It may be asking whether to save.';
+  }
+
   check() { if (this.signal && this.signal.aborted) throw new Stopped(); }
 
   sleep(ms) {
@@ -91,9 +124,16 @@ class Agent {
       case 'window': return d.call('window', { action: step.action });
       case 'scroll': return d.call('scroll', { direction: step.direction, amount: step.amount });
       case 'key': return step.global ? d.call('key', { keys: step.keys }) : this.act(step);
-      case 'type': return this.act(step);
+      case 'type': await this.act(step); return this.confirmTyped(step.text);
     }
     throw new Error('Unknown step.');
+  }
+
+  // Shows what was typed, so a misheard word is easy to spot.
+  async confirmTyped(text) {
+    await this.sleep(150);
+    const exact = await this.desktop.call('holds', { text }).catch(() => null);
+    this.note = exact === false ? 'Typed, but the app shows something different. Please check the text.' : `Typed: ${text}`;
   }
 
   // Opens an app and waits until its window is in front, so typing cannot land elsewhere.
@@ -145,7 +185,7 @@ class Agent {
       ready = f.editable && f.role === 'edit' && (blank || f.length === 0);
     }
     if (!ready) return false; // such as the profile picker, which has no address bar
-    for (const part of url.match(/[\s\S]{1,60}/gu)) { this.check(); await d.call('type', { hwnd, text: part }); }
+    for (const part of url.match(/[\s\S]{1,60}/gu)) { this.check(); await d.call('type', { hwnd, text: part, fast: true }); }
     // Remove anything the address bar completed by itself, then go.
     await d.call('key', { hwnd, keys: 'delete' });
     const before = (await d.call('active')).title;
@@ -189,7 +229,7 @@ class Agent {
     for (let i = 0; i < 10; i++) {
       await this.sleep(100);
       const f = await field();
-      if (f.length > ready.length) return;
+      if (f.length > ready.length) return this.confirmTyped(step.text);
     }
     throw new Error(`${name} opened, but the text did not arrive.`);
   }
@@ -247,6 +287,20 @@ class Agent {
         const win = (await d.call('windows')).find((w) => w.title.toLowerCase().includes(q) || w.process.toLowerCase().includes(q));
         if (!win) throw new Error(`No open window matches "${a.title}".`);
         return d.call('focus', { hwnd: win.hwnd });
+      }
+      case 'close_window': {
+        const q = String(a.title);
+        const open = await d.call('windows');
+        const win = open.find((w) => w.title === q) || open.find((w) => isWindowOf(w, q)) || open.find((w) => w.title.toLowerCase().includes(q.toLowerCase()));
+        if (!win) throw new Error(`No open window matches "${q}".`);
+        // No question when the user's own words asked for it.
+        if (this.askAlways || !/\b(close|quit|exit)\b/i.test(this.request)) {
+          this.status('Waiting for you');
+          if (!(await this.approve(`Close "${win.title}"`))) { const e = new Error('The user declined this action.'); e.declined = true; throw e; }
+        }
+        await this.windowAction('close', win);
+        if (this.note) { const e = new Error(this.note); this.note = ''; throw e; }
+        return;
       }
       case 'click': return this.act({ do: 'click', element: a.element, button: a.button, double: a.double });
       case 'click_at': {
@@ -325,7 +379,7 @@ class Agent {
 }
 
 function label(name) {
-  return { read_screen: 'Reading the screen', look: 'Looking', open_app: 'Opening an app', open_url: 'Opening a page', click: 'Clicking', click_at: 'Clicking',
+  return { read_screen: 'Reading the screen', look: 'Looking', open_app: 'Opening an app', open_url: 'Opening a page', close_window: 'Closing a window', click: 'Clicking', click_at: 'Clicking',
     type_text: 'Typing', press_key: 'Pressing a key', scroll: 'Scrolling', wait: 'Waiting', switch_window: 'Switching window' }[name] || 'Working';
 }
 

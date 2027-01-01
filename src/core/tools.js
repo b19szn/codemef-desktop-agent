@@ -12,6 +12,7 @@ const TOOLS = [
   tool('open_app', 'Open an installed app by name.', { name: str }, ['name']),
   tool('open_url', 'Open an http or https address. It uses the browser the user had open last. Give browser only if the user named one.', { url: str, browser: { type: 'string', enum: ['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi', 'avast'] } }, ['url']),
   tool('switch_window', 'Bring an open window to the front. Matches part of its title or app name.', { title: str }, ['title']),
+  tool('close_window', 'Close a window by its title or app name. Use this, never the taskbar. The app itself asks about unsaved work.', { title: str }, ['title']),
   tool('click', 'Click an element by id.', { element: num, double: { type: 'boolean' }, button: { type: 'string', enum: ['left', 'right'] } }, ['element']),
   tool('click_at', 'Click a point in the latest screenshot, in its pixels. Only when no element id fits.', { x: num, y: num, double: { type: 'boolean' }, button: { type: 'string', enum: ['left', 'right'] } }, ['x', 'y']),
   tool('type_text', 'Type text. Give element to focus a field first. This adds to what is there: press ctrl+a first to replace it.', { text: str, element: num }, ['text']),
