@@ -22,11 +22,14 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
     [StructLayout(LayoutKind.Explicit)] public struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
     [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public UNION u; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO { public int size; public uint flags; public IntPtr active, focus, capture, menu, moveSize, caret; public RECT caretRect; }
     public delegate bool EnumProc(IntPtr h, IntPtr l);
 
     [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int size);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
@@ -159,7 +162,7 @@ static class Program
             case "focused": return Field(AutomationElement.FocusedElement);
             case "click": return Click(a);
             case "clickAt": Expect(a); MouseClick(a.Int("x", 0), a.Int("y", 0), a.Str("button"), a.Bool("double")); return "pointer";
-            case "focusElement": Expect(a); Find(a.Int("element", 0)).SetFocus(); return true;
+            case "focusElement": Expect(a); FocusElement(Find(a.Int("element", 0))); return true;
             case "type": return TypeText(a);
             case "key": Expect(a); Key(a.Str("keys")); return true;
             case "voice": return Voice(a.Bool("on"));
@@ -482,11 +485,46 @@ static class Program
         }
     }
 
+    const string NoPasswords = "Codemef never types into password fields. Ask the user to do it.";
+
+    static void FocusElement(AutomationElement e)
+    {
+        if (e.Current.IsPassword) throw new HelperException(NoPasswords);
+        e.SetFocus();
+        for (int i = 0; i < 25 && !e.Current.HasKeyboardFocus; i++) Thread.Sleep(20);
+    }
+
+    // Accessibility can report the previous field for a moment after focus moves, so wait for two
+    // matching answers and also ask the window itself, which is always up to date.
+    static void RefusePassword()
+    {
+        int[] last = null;
+        for (int i = 0; i < 15; i++)
+        {
+            var info = new Native.GUITHREADINFO { size = Marshal.SizeOf(typeof(Native.GUITHREADINFO)) };
+            if (Native.GetGUIThreadInfo(0, ref info) && info.focus != IntPtr.Zero)
+            {
+                // Standard Windows text boxes carry a password style.
+                if (ClassOf(info.focus).IndexOf("Edit", StringComparison.OrdinalIgnoreCase) >= 0 && (Native.GetWindowLong(info.focus, -16) & 0x20) != 0)
+                    throw new HelperException(NoPasswords);
+            }
+            var f = AutomationElement.FocusedElement;
+            int[] id = null;
+            if (f != null)
+            {
+                if (f.Current.IsPassword) throw new HelperException(NoPasswords);
+                id = f.GetRuntimeId();
+            }
+            if (id != null && last != null && id.SequenceEqual(last)) return;
+            last = id;
+            Thread.Sleep(25);
+        }
+    }
+
     static object TypeText(Args a)
     {
         Expect(a);
-        var f = AutomationElement.FocusedElement;
-        if (f != null && f.Current.IsPassword) throw new HelperException("Codemef never types into password fields. Ask the user to do it.");
+        RefusePassword();
         var list = new List<Native.INPUT>();
         foreach (char c in a.Str("text").Replace("\r\n", "\n"))
         {

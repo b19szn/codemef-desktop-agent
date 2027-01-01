@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Fixed: typing straight after moving into a password field could slip past the password check.
+
 ## 0.1.3
 
 - The bar stays open until you close it. After a minute of silence only the microphone stops.

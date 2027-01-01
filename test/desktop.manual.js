@@ -49,8 +49,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     id(s, 'count 1');
 
     assert.ok(s.elements.find((e) => e.name === 'Secret').password);
-    await d.call('focusElement', { hwnd, element: id(s, 'Secret') });
-    await assert.rejects(d.call('type', { hwnd, text: 'x' }), /password/);
+    await assert.rejects(d.call('focusElement', { hwnd, element: id(s, 'Secret') }), /password/);
+    // Tab from the field above and type at once. Accessibility can lag behind, so try it many times.
+    for (let i = 0; i < 40; i++) {
+      await d.call('focusElement', { hwnd, element: id(s, 'Note') });
+      await d.call('key', { hwnd, keys: 'tab' });
+      await assert.rejects(d.call('type', { hwnd, text: 'x' }), /password/, `password check, try ${i + 1}`);
+    }
     await assert.rejects(d.call('type', { hwnd: 1, text: 'x' }), /window changed/);
     await assert.rejects(d.call('click', { hwnd, element: 999999 }), /not on the latest screen/);
 
