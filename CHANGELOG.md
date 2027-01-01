@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- The bar stays open until you close it. After a minute of silence only the microphone stops.
+- Codemef checks that the microphone is really on while it says it is listening, and turns it off before acting.
+- "Search in Google ..." no longer searches for the words "in Google".
+
 ## 0.1.2
 
 - Ctrl+Shift+Space starts listening at once, and Codemef listens again after each spoken command. Settings can turn this off.

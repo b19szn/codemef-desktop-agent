@@ -57,7 +57,7 @@ To develop without using your plan, run `npm run mock` in another terminal and s
 |---|---|
 | Instant commands | Nothing, apart from a site or search you ask it to open |
 | AI requests | Your request, the text of the active window and sometimes a screenshot go to Codemef |
-| Voice | Speech uses Windows voice typing, which Microsoft handles. It starts when you open the bar and stops when the bar closes |
+| Voice | Speech uses Windows voice typing, which Microsoft handles. It starts when you open the bar and stops after a minute of silence or when the bar closes |
 | Sign-in key | Sent only to Codemef. On your PC it is encrypted for your Windows account |
 
 More in [SECURITY.md](SECURITY.md).

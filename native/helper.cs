@@ -42,6 +42,54 @@ static class Native
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
 }
 
+// Asks the Windows audio system which programs are recording. Method order follows the Windows headers.
+static class Recording
+{
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator { }
+    [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDeviceEnumerator { [PreserveSig] int EnumAudioEndpoints(int flow, int state, out IDevices list); }
+    [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevices { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out IDevice d); }
+    [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevice { [PreserveSig] int Activate(ref Guid id, int context, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+    [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISessionManager { [PreserveSig] int Skip1(); [PreserveSig] int Skip2(); [PreserveSig] int GetSessionEnumerator(out ISessions s); }
+    [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISessions { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, out ISession s); }
+    [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISession
+    {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int S1(); [PreserveSig] int S2(); [PreserveSig] int S3(); [PreserveSig] int S4(); [PreserveSig] int S5();
+        [PreserveSig] int S6(); [PreserveSig] int S7(); [PreserveSig] int S8(); [PreserveSig] int S9(); [PreserveSig] int S10();
+        [PreserveSig] int GetProcessId(out int pid);
+    }
+
+    public static bool By(string process)
+    {
+        IDevices devices;
+        if (((IDeviceEnumerator)new DeviceEnumerator()).EnumAudioEndpoints(1, 1, out devices) != 0) return false; // active microphones
+        int count;
+        devices.GetCount(out count);
+        for (int i = 0; i < count; i++)
+        {
+            IDevice device; object o; ISessions sessions; int n;
+            var id = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+            if (devices.Item(i, out device) != 0 || device.Activate(ref id, 23, IntPtr.Zero, out o) != 0) continue;
+            if (((ISessionManager)o).GetSessionEnumerator(out sessions) != 0) continue;
+            sessions.GetCount(out n);
+            for (int j = 0; j < n; j++)
+            {
+                ISession s; int state, pid;
+                if (sessions.GetSession(j, out s) != 0 || s.GetState(out state) != 0 || state != 1) continue;
+                s.GetProcessId(out pid);
+                try { if (Process.GetProcessById(pid).ProcessName == process) return true; } catch (ArgumentException) { }
+            }
+        }
+        return false;
+    }
+}
+
 class HelperException : Exception { public HelperException(string m) : base(m) { } }
 
 static class Program
@@ -114,6 +162,7 @@ static class Program
             case "focusElement": Expect(a); Find(a.Int("element", 0)).SetFocus(); return true;
             case "type": return TypeText(a);
             case "key": Expect(a); Key(a.Str("keys")); return true;
+            case "voice": return Voice(a.Bool("on"));
             case "scroll": Expect(a); Scroll(a); return true;
         }
         throw new HelperException("Unknown command " + cmd);
@@ -476,6 +525,19 @@ static class Program
         foreach (var v in vks) list.Add(K(v, 0, Extended.Contains(v) ? 1u : 0u));
         for (int i = vks.Count - 1; i >= 0; i--) list.Add(K(vks[i], 0, (Extended.Contains(vks[i]) ? 1u : 0u) | 2u));
         Send(list.ToArray());
+    }
+
+    // Turns Windows voice typing on or off. Its shortcut only toggles, so check before and after.
+    static object Voice(bool on)
+    {
+        if (Recording.By("TextInputHost") == on) return on;
+        Key("win+h");
+        for (int i = 0; i < 40; i++)
+        {
+            Thread.Sleep(75);
+            if (Recording.By("TextInputHost") == on) return on;
+        }
+        return !on;
     }
 
     static Native.INPUT K(ushort vk, ushort scan, uint flags)

@@ -16,6 +16,9 @@ test('instant: plain commands need no AI', () => {
   assert.deepEqual(parse('open downloads', apps), [{ do: 'folder', folder: 'downloads' }]);
   assert.equal(parse('go to github.com/codemef', apps)[0].url, 'https://github.com/codemef');
   assert.equal(parse('search for cats & dogs', apps)[0].url, 'https://www.google.com/search?q=cats%20%26%20dogs');
+  for (const s of ['search in Google where is Dhaka', 'search on google for where is Dhaka', 'search where is Dhaka in Google', 'Google where is Dhaka?'])
+    assert.equal(parse(s, apps)[0].url, 'https://www.google.com/search?q=where%20is%20Dhaka', s);
+  assert.equal(parse('search on YouTube for cats', apps), null);
   assert.deepEqual(parse('press ctrl + s', apps), [{ do: 'key', keys: 'ctrl+s' }]);
 });
 

@@ -67,38 +67,47 @@ $('deny').onclick = () => api.answer(false);
 
 // Windows voice typing writes into the box. When the words stop coming, run them.
 const PAUSE = 1800;
+let silence = 60000;
 const HINT = $('text').placeholder;
 const DONE = /^(stop( listening)?|cancel|never ?mind|that'?s all|(no )?thank(s| you))[.!]?$/i;
-let listening = null;
+let listening = null; // { end, check } timers while the microphone is on
 function stopListening() {
   if (!listening) return;
-  clearTimeout(listening);
+  clearTimeout(listening.end);
+  clearInterval(listening.check);
   listening = null;
   $('mic').textContent = 'Speak';
   $('text').placeholder = HINT;
+  api.unlisten();
 }
-// again: listening for a follow-up, so close quietly if there is none.
+function rest() {
+  stopListening();
+  $('text').placeholder = 'Press Ctrl+Shift+Space to talk';
+  api.rest();
+}
+// again: listening for a follow-up. After a minute of silence the microphone stops, but the
+// bar stays open. Only the user closes it.
 async function listen({ again = false } = {}) {
   if (listening || working || !signedIn) return;
   if (!again) say('');
   closeSettings();
   $('text').value = '';
-  $('text').placeholder = again ? 'What next?' : 'Speak now. It runs when you stop.';
+  $('text').placeholder = 'Starting the microphone';
   $('text').focus();
   $('mic').textContent = 'Cancel';
-  listening = setTimeout(() => {
-    stopListening();
-    if (again && $('message').hidden) return api.hide();
-    if (!again) say('I did not hear anything. Check your microphone, or type instead.', true);
-    api.quiet();
-  }, again ? 8000 : 15000);
-  try { await api.dictate(); } catch { stopListening(); say('Voice typing could not start. Type instead.', true); }
+  const mine = (listening = { end: setTimeout(rest, silence), check: null });
+  const on = await api.listen(true).catch(() => false);
+  if (listening !== mine) return;
+  if (!on) { stopListening(); return say('The microphone did not start. Check it in Windows Settings, or type instead.', true); }
+  $('text').placeholder = again ? 'What next?' : 'Speak now. It runs when you stop.';
+  // Windows can switch voice typing off by itself. Turn it back on while the bar says it is listening.
+  mine.check = setInterval(() => { if (document.hasFocus()) api.listen(false).catch(() => {}); else rest(); }, 1500);
 }
-$('mic').onclick = () => { if (listening) { stopListening(); $('text').value = ''; api.quiet(); } else listen(); };
+$('mic').onclick = () => { if (listening) { stopListening(); $('text').value = ''; $('text').focus(); } else listen(); };
 $('text').oninput = () => {
   if (!listening) return;
-  clearTimeout(listening);
-  listening = setTimeout(() => $('ask').requestSubmit(), PAUSE);
+  clearTimeout(listening.end);
+  listening.end = setTimeout(() => $('ask').requestSubmit(), PAUSE);
 };
 // Typing or editing by hand means the user wants to press Run themselves.
 // Keys that voice typing sends have no physical key code.
@@ -131,6 +140,7 @@ api.on('shown', (voice) => {
   if (voice) listen();
 });
 api.on('hidden', stopListening);
+api.on('hotkey', () => { if (listening || !signedIn || !$('autoListen').checked) api.hide(); else listen(); });
 
 new ResizeObserver(() => api.resize($('card').offsetHeight)).observe($('card'));
 api.state().then((s) => { apply(s); if (s.signedIn) $('text').focus(); });

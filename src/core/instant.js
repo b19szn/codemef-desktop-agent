@@ -38,7 +38,11 @@ function parseOne(text, apps) {
   if ((m = /^(minimize|maximize|restore|close)(?: (?:the |this )?window| this)?$/.exec(low))) return { do: 'window', action: m[1] };
   if ((m = /^scroll (up|down|left|right)(?: (\d{1,2}))?$/.exec(low))) return { do: 'scroll', direction: m[1], amount: Number(m[2] || 5) };
   if ((m = /^press ((?:(?:ctrl|control|shift|alt|win)\s*\+\s*)*[a-z0-9]+)$/.exec(low))) return { do: 'key', keys: m[1].replace(/\s/g, '') };
-  if ((m = /^(?:search|google)(?: (?:for|the web for))? (.+)$/i.exec(t))) return { do: 'url', url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1]) };
+  if ((m = /^(?:search|google)(?: (?:in|on) google)?(?: (?:for|the web for|about))? (.+?)(?: (?:in|on) google)?$/i.exec(t))) {
+    // "search on YouTube for cats" names another site, so leave it to the AI.
+    if (/^(?:in|on) /i.test(m[1])) return null;
+    return { do: 'url', url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1]) };
+  }
   if ((m = /^(?:open|launch|start|go to|visit)(?: up)? (.+)$/i.exec(t))) {
     const what = m[1].replace(/^(?:the|my) /i, '');
     const folder = FOLDERS[what.toLowerCase().replace(/ folder$/, '')];

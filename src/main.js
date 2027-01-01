@@ -12,6 +12,7 @@ const WIDTH = 620;
 const BASE = (!app.isPackaged && process.env.CODEMEF_URL) || 'https://codemef.com';
 
 let win, tray, desktop, codemef, running, signingIn, answer;
+let wantVoice = false;
 let settings = { user: null, model: null, askAlways: false, autoListen: true };
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -53,7 +54,8 @@ function show({ listen = false } = {}) {
 
 function toggle() {
   if (running) return stop();
-  if (win.isVisible() && win.isFocused()) win.hide(); else show({ listen: true });
+  // In front already: the bar decides whether to start listening or close.
+  if (win.isVisible() && win.isFocused()) send('hotkey'); else show({ listen: true });
 }
 
 function stop() {
@@ -68,10 +70,18 @@ async function signOut() {
   send('state', state());
 }
 
+async function voiceOff() {
+  if (!wantVoice) return;
+  wantVoice = false;
+  await desktop.call('voice', { on: false }).catch(() => {});
+}
+
 async function run(text) {
   if (running) return { error: 'Already working on something.' };
   if (!codemef.token) return { error: 'Sign in to Codemef first.' };
   const mine = (running = new AbortController());
+  // Microphone off first, so nothing said now is typed into the user's window.
+  await voiceOff();
   // Give focus back to the user's window. The bar stays visible but cannot take focus,
   // so approving an action does not disturb the app being controlled.
   win.hide();
@@ -137,7 +147,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } });
-  win.on('hide', () => send('hidden'));
+  win.on('hide', () => { voiceOff(); send('hidden'); });
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.once('ready-to-show', show);
 }
@@ -168,18 +178,25 @@ else {
     handle('resize', (h) => { win.setFocusable(!running); place(Math.min(520, Math.max(72, Math.ceil(h)))); });
     handle('hide', () => win.hide());
     // Voice typing ends when its window loses focus. That is more certain than its on and off key.
-    handle('quiet', () => { win.hide(); show(); });
     // Windows' own voice typing writes into the bar, so no audio goes through this app.
-    handle('dictate', async () => {
+    // start: open the bar and listen. Otherwise this is a regular check that the microphone is still on.
+    handle('listen', async (start) => {
       const failed = await ready;
       if (failed) throw new Error(failed.error);
       if (running) return false;
-      if (!win.isVisible()) win.show();
-      // Voice typing goes to the window in front, so make certain that is the bar.
-      await desktop.call('focus', { hwnd: Number(win.getNativeWindowHandle().readBigUInt64LE()) });
-      win.webContents.focus();
-      return desktop.call('key', { keys: 'win+h' });
+      if (start) {
+        wantVoice = true;
+        if (!win.isVisible()) win.show();
+        // Voice typing goes to the window in front, so make certain that is the bar.
+        await desktop.call('focus', { hwnd: Number(win.getNativeWindowHandle().readBigUInt64LE()) });
+        win.webContents.focus();
+      }
+      if (!wantVoice || !win.isFocused()) return false;
+      return desktop.call('voice', { on: true });
     });
+    handle('unlisten', () => voiceOff());
+    // Hands focus back to the user's app and keeps the bar on screen.
+    handle('rest', async () => { await voiceOff(); if (win.isFocused()) { win.hide(); win.showInactive(); } });
 
     createWindow();
     tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'ui', 'icon.png')).resize({ width: 16, height: 16 }));
