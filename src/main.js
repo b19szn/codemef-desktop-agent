@@ -13,6 +13,8 @@ const BASE = (!app.isPackaged && process.env.CODEMEF_URL) || 'https://codemef.co
 
 let win, tray, desktop, codemef, running, signingIn, answer;
 let wantVoice = false;
+let settling = 0; // until this time, apps that were just opened may grab focus
+let context = {}; // what the last requests did, kept only in memory
 let settings = { user: null, model: null, askAlways: false, autoListen: true };
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -65,6 +67,7 @@ function stop() {
 
 async function signOut() {
   codemef.signOut();
+  context = {};
   settings.user = null;
   await save();
   send('state', state());
@@ -92,6 +95,7 @@ async function run(text) {
       desktop,
       ai: codemef,
       askAlways: settings.askAlways,
+      context,
       status: (s) => send('status', s),
       openUrl: (url) => shell.openExternal(url),
       openFolder: async (name) => { const e = await shell.openPath(app.getPath(name)); if (e) throw new Error(e); },
@@ -107,6 +111,7 @@ async function run(text) {
     return { error: e.message };
   } finally {
     running = null;
+    settling = Date.now() + 8000;
     win.setFocusable(true);
   }
 }
@@ -180,19 +185,27 @@ else {
     // Voice typing ends when its window loses focus. That is more certain than its on and off key.
     // Windows' own voice typing writes into the bar, so no audio goes through this app.
     // start: open the bar and listen. Otherwise this is a regular check that the microphone is still on.
+    // Returns false when listening has to stop, because the user went to another window.
+    const barHandle = () => Number(win.getNativeWindowHandle().readBigUInt64LE());
+    const takeVoice = async () => {
+      // Voice typing stays tied to the window it started in, so always start it fresh in the bar.
+      await desktop.call('voice', { on: false });
+      if (!win.isVisible()) win.show();
+      await desktop.call('focus', { hwnd: barHandle() });
+      win.webContents.focus();
+      return wantVoice && desktop.call('voice', { on: true });
+    };
     handle('listen', async (start) => {
       const failed = await ready;
       if (failed) throw new Error(failed.error);
       if (running) return false;
-      if (start) {
-        wantVoice = true;
-        if (!win.isVisible()) win.show();
-        // Voice typing goes to the window in front, so make certain that is the bar.
-        await desktop.call('focus', { hwnd: Number(win.getNativeWindowHandle().readBigUInt64LE()) });
-        win.webContents.focus();
-      }
-      if (!wantVoice || !win.isFocused()) return false;
-      return desktop.call('voice', { on: true });
+      if (start) { wantVoice = true; await desktop.call('front', { hwnd: barHandle() }); return takeVoice(); }
+      if (!wantVoice) return false;
+      const { front, moved } = await desktop.call('front', { hwnd: barHandle() });
+      if (front) return desktop.call('voice', { on: true });
+      if (moved || Date.now() > settling) return false;
+      if (!app.isPackaged) console.log('took focus back');
+      return takeVoice();
     });
     handle('unlisten', () => voiceOff());
     // Hands focus back to the user's app and keeps the bar on screen.

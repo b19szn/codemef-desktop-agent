@@ -152,6 +152,8 @@ static class Program
             case "apps": return Apps();
             case "launch": Launch(a.Str("appId")); return true;
             case "openUrl": return OpenUrl(a.Str("url"), a.Str("browser"));
+            case "browserWindow": return BrowserWindow(a.Str("browser"), new IntPtr(a.Long("hwnd")));
+            case "front": return Front(new IntPtr(a.Long("hwnd")));
             case "windows": return Windows();
             case "active": return Describe(Target());
             case "focus": Focus(new IntPtr(a.Long("hwnd"))); return Describe(new IntPtr(a.Long("hwnd")));
@@ -291,6 +293,30 @@ static class Program
         {"chrome","chrome"}, {"edge","msedge"}, {"firefox","firefox"}, {"brave","brave"}, {"opera","opera"}, {"vivaldi","vivaldi"}, {"avast","avastbrowser"} };
 
     static string ProcessOf(IntPtr h) { try { return Process.GetProcessById((int)PidOf(h)).ProcessName; } catch (ArgumentException) { return ""; } }
+
+    // The profile picker ("Who's using Chrome?") is a browser window with no page or address bar.
+    // Real windows are titled "Page - Browser". Firefox leaves the page out on a new tab, and has no picker.
+    static bool HasPages(IntPtr h) { return ProcessOf(h).ToLowerInvariant() == "firefox" || Title(h).Contains(" - "); }
+
+    // A browser window that can show a page, or null. The preferred window comes first, and if that is
+    // a browser only windows of the same browser count. Otherwise the most recently used wins.
+    static object BrowserWindow(string browser, IntPtr prefer)
+    {
+        string want = null;
+        if (browser.Length > 0 && !Browsers.TryGetValue(browser, out want)) throw new HelperException("Unknown browser \"" + browser + "\".");
+        if (want == null && prefer != IntPtr.Zero && Browsers.Values.Contains(ProcessOf(prefer), StringComparer.OrdinalIgnoreCase)) want = ProcessOf(prefer);
+        var open = AppWindows().Where(h => HasPages(h) && (want != null ? string.Equals(ProcessOf(h), want, StringComparison.OrdinalIgnoreCase)
+            : Browsers.Values.Contains(ProcessOf(h), StringComparer.OrdinalIgnoreCase))).OrderBy(h => h == prefer ? 0 : Native.IsIconic(h) ? 2 : 1).ToList();
+        return open.Count > 0 ? Describe(open[0]) : null;
+    }
+
+    // Is this window in front, and has the user clicked or switched windows since the last call?
+    static object Front(IntPtr h)
+    {
+        bool moved = false;
+        foreach (int k in new[] { 0x01, 0x02, 0x09, 0x5B, 0x5C }) if (Native.GetAsyncKeyState(k) != 0) moved = true;
+        return new Dictionary<string, object> { { "front", Native.GetForegroundWindow() == h }, { "moved", moved } };
+    }
 
     // Opens a page in the named browser, or else the one used most recently.
     // Returns its process name, or "" when none is open, so the caller can use the Windows default.

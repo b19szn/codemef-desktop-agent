@@ -22,6 +22,7 @@ The first two run on your PC without waiting for an AI. The third is handed to t
 ## What makes it different
 
 - **An instant lane.** Opening apps, sites and folders, typing, scrolling, media keys and window control are matched on your PC. There is no AI request to wait for and no credits are used.
+- **It remembers what it just did.** Say "open Chrome", then "search Dhaka", and it searches in that window. On YouTube, the same words search YouTube.
 - **It clicks controls, not coordinates.** Buttons and fields are pressed through Windows' accessibility system, so screen scaling and second monitors do not move the target. Screenshots are a fallback.
 - **It checks before it types.** If the active window changes, it stops instead of typing into the wrong app.
 - **It asks before risky actions.** Sending, deleting, paying, installing and typing into a terminal wait for you to press Allow. The app decides this, so text on a web page cannot switch it off.

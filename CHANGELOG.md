@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+- Each request builds on the last one. A search goes to the window or site Codemef used before, such as the same Chrome window or YouTube.
+- The microphone stays with Codemef when an app that was just opened grabs the focus.
+- "Open Chrome" goes to the Chrome window already open, instead of the profile picker.
+
 ## 0.1.5
 
 - Searches and sites open in the browser you used last instead of the Windows default. You can also name one, as in "search cats in Chrome".

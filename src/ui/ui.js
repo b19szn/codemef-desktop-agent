@@ -101,7 +101,16 @@ async function listen({ again = false } = {}) {
   if (!on) { stopListening(); return say('The microphone did not start. Check it in Windows Settings, or type instead.', true); }
   $('text').placeholder = again ? 'What next?' : 'Speak now. It runs when you stop.';
   // Windows can switch voice typing off by itself. Turn it back on while the bar says it is listening.
-  mine.check = setInterval(() => { if (document.hasFocus()) api.listen(false).catch(() => {}); else rest(); }, 1500);
+  // Another window can also take the focus, and the words with it.
+  let busy = false;
+  mine.check = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    const ok = await api.listen(false).catch(() => false);
+    busy = false;
+    if (ok) $('text').focus();
+    else if (listening === mine) rest();
+  }, 500);
 }
 $('mic').onclick = () => { if (listening) { stopListening(); $('text').value = ''; $('text').focus(); } else listen(); };
 $('text').oninput = () => {

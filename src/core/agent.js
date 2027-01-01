@@ -1,18 +1,25 @@
 'use strict';
-const { parse, findApp } = require('./instant');
+const { parse, findApp, siteOf, searchUrl } = require('./instant');
 const { assess } = require('./safety');
 const { TOOLS, SYSTEM, screenText } = require('./tools');
 
 const MAX_TURNS = 40;
 const SETTLE_MS = 180;
 
+const BROWSER = /^(chrome|msedge|firefox|brave|opera|vivaldi|avastbrowser)$/i;
+const BROWSER_APP = /\b(chrome|edge|firefox|brave|opera|vivaldi|avast)\b/i;
+const picker = (w) => !!w && BROWSER.test(w.process) && !/^firefox$/i.test(w.process) && !w.title.includes(' - ');
+const PICK = 'The browser is asking which profile to use. Choose one first.';
+const RECENT_MS = 10 * 60 * 1000;
+
 class Stopped extends Error { constructor() { super('Stopped.'); } }
 
 // desktop: see src/desktop/windows.js. ai: { chat({messages, tools, signal}) }.
+// context is kept by the caller between requests, so each one can build on the last.
 // approve(reason) resolves true or false. status(text) updates the bar.
 class Agent {
-  constructor({ desktop, ai, approve, status = () => {}, openUrl, openFolder, askAlways = false }) {
-    Object.assign(this, { desktop, ai, approve, status, openUrl, openFolder, askAlways });
+  constructor({ desktop, ai, approve, status = () => {}, openUrl, openFolder, askAlways = false, context = {} }) {
+    Object.assign(this, { context, desktop, ai, approve, status, openUrl, openFolder, askAlways });
   }
 
   async run(request, signal) {
@@ -21,13 +28,46 @@ class Agent {
     if (steps) {
       let opened = null;
       for (const step of steps) {
+        // "search Dhaka" right after opening, say, Spotify is about Spotify. The AI can work that out.
+        if (step.do === 'search' && !(await this.searchOnWeb(step))) return { text: await this.remember(request, this.think(request)), instant: false };
         if (step.do === 'type' && opened) await this.typeInNewApp(step, opened);
-        else await this.instant(step);
+        else if (step.do !== 'search') await this.instant(step);
         opened = step.do === 'app' ? step.name : null;
+        if (step.do === 'app') { this.context.window = await this.desktop.call('active'); this.context.at = Date.now(); }
       }
-      return { text: 'Done.', instant: true };
+      const asking = picker(await this.desktop.call('active'));
+      const text = await this.remember(request, asking ? PICK : 'Done.');
+      return { text, instant: !asking };
     }
-    return { text: await this.think(request), instant: false };
+    return { text: await this.remember(request, this.think(request)), instant: false };
+  }
+
+  // Records what was asked, how it ended and which window it ended in.
+  async remember(request, result) {
+    const text = await result;
+    const win = await this.desktop.call('active').catch(() => null);
+    const c = this.context;
+    c.history = [...(c.history || []), { request, result: text, window: win ? win.title : '' }].slice(-6);
+    if (win) c.window = win;
+    c.at = Date.now();
+    return text;
+  }
+
+  // The window the last request ended in, if that was recent and it is still open.
+  async previous() {
+    const c = this.context;
+    if (!c.window || Date.now() - c.at > RECENT_MS) return null;
+    return (await this.desktop.call('windows')).find((w) => w.hwnd === c.window.hwnd) || null;
+  }
+
+  // Does the search unless it belongs to an app the last request opened. Returns false in that case.
+  async searchOnWeb({ query, site, browser }) {
+    const last = await this.previous();
+    if (last && !BROWSER.test(last.process) && !site && !browser) return false;
+    const win = await this.desktop.call('browserWindow', { browser, hwnd: last ? last.hwnd : 0 });
+    // Already on YouTube, for example: search there.
+    await this.visit(searchUrl(site || (win && siteOf(win.title)) || 'google', query), browser);
+    return true;
   }
 
   check() { if (this.signal && this.signal.aborted) throw new Stopped(); }
@@ -59,6 +99,10 @@ class Agent {
   // Opens an app and waits until its window is in front, so typing cannot land elsewhere.
   async openApp({ appId, name }) {
     const d = this.desktop;
+    // Starting a browser again can bring up its profile picker, so go to the window already open.
+    const browser = BROWSER_APP.exec(name);
+    const open = browser && (await d.call('browserWindow', { browser: browser[1].toLowerCase() }));
+    if (open) return d.call('focus', { hwnd: open.hwnd });
     const before = new Set((await d.call('windows')).map((w) => w.hwnd));
     await d.call('launch', { appId });
     const key = name.toLowerCase();
@@ -74,9 +118,44 @@ class Agent {
     throw new Error(`${name} did not open in time.`);
   }
 
-  // The browser the user is already using comes first, and the Windows default only if none is open.
+  // Uses the browser window from the last request, or else the one used most recently.
+  // The Windows default is only for when no browser is open.
   async visit(url, browser) {
-    if (!(await this.desktop.call('openUrl', { url, browser }))) await this.openUrl(url);
+    const d = this.desktop;
+    const last = await this.previous();
+    const win = await d.call('browserWindow', { browser, hwnd: last ? last.hwnd : 0 });
+    if (win && (await this.visitIn(win, url))) return;
+    if (!win && !browser && picker(last)) throw new Error(PICK);
+    if (!(await d.call('openUrl', { url, browser }))) await this.openUrl(url);
+    await this.sleep(800);
+  }
+
+  // Opens the page in a new tab of exactly this window. With several profiles or windows,
+  // starting the browser with an address could pick a different one.
+  async visitIn(win, url) {
+    const d = this.desktop;
+    const { hwnd } = win;
+    await d.call('focus', { hwnd });
+    const blank = /^new tab\b/i.test(win.title);
+    await d.call('key', { hwnd, keys: blank ? 'ctrl+l' : 'ctrl+t' });
+    let ready = false;
+    for (let i = 0; i < 15 && !ready; i++) {
+      await this.sleep(80);
+      const f = await d.call('focused').catch(() => ({}));
+      ready = f.editable && f.role === 'edit' && (blank || f.length === 0);
+    }
+    if (!ready) return false; // such as the profile picker, which has no address bar
+    for (const part of url.match(/[\s\S]{1,60}/gu)) { this.check(); await d.call('type', { hwnd, text: part }); }
+    // Remove anything the address bar completed by itself, then go.
+    await d.call('key', { hwnd, keys: 'delete' });
+    const before = (await d.call('active')).title;
+    await d.call('key', { hwnd, keys: 'enter' });
+    for (let i = 0; i < 25; i++) {
+      await this.sleep(120);
+      const now = await d.call('active');
+      if (now.hwnd === hwnd && now.title !== before && !/^(new tab|untitled)\b/i.test(now.title)) break;
+    }
+    return true;
   }
 
   // Waits for the app to be ready for text, keeps existing documents untouched,
@@ -188,12 +267,19 @@ class Agent {
     throw new Error(`Unknown tool ${name}.`);
   }
 
+  earlier() {
+    const { history = [], at = 0 } = this.context;
+    if (!history.length || Date.now() - at > RECENT_MS) return '';
+    const lines = history.map((h) => `- "${h.request}" ended in window "${h.window}": ${h.result}`);
+    return `<earlier>\nOldest first:\n${lines.join('\n')}\n</earlier>\n\nNew request: `;
+  }
+
   async think(request) {
     this.seen = null;
     const first = screenText(await this.desktop.call('snapshot'));
     const messages = [
       { role: 'system', content: SYSTEM },
-      { role: 'user', content: `${request}\n\n<screen>\n${first}\n</screen>` },
+      { role: 'user', content: `${this.earlier()}${request}\n\n<screen>\n${first}\n</screen>` },
     ];
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       this.check();

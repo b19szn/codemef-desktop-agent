@@ -23,6 +23,35 @@ function takeBrowser(text) {
   return { text: text.replace(m[0], ' ').trim(), browser: m.slice(1).find(Boolean).toLowerCase() };
 }
 
+// Sites that can be searched directly. title finds the site in a browser window's title.
+const SITES = {
+  google: { url: 'https://www.google.com/search?q=' },
+  youtube: { url: 'https://www.youtube.com/results?search_query=', title: 'YouTube' },
+  github: { url: 'https://github.com/search?q=', title: 'GitHub' },
+  wikipedia: { url: 'https://en.wikipedia.org/w/index.php?search=', title: 'Wikipedia' },
+  reddit: { url: 'https://www.reddit.com/search/?q=', title: 'Reddit' },
+  amazon: { url: 'https://www.amazon.com/s?k=', title: 'Amazon' },
+  facebook: { url: 'https://www.facebook.com/search/top?q=', title: 'Facebook' },
+  'google maps': { url: 'https://www.google.com/maps/search/', title: 'Google Maps' },
+};
+
+// Takes "on YouTube" off the start or end of a phrase: { text, site }.
+function takeSite(text) {
+  const name = `(?:in|on) (${Object.keys(SITES).sort((a, b) => b.length - a.length).join('|')})`;
+  const m = new RegExp(`^${name} (?:for )?(?=\\S)|\\s${name}$`, 'i').exec(text);
+  if (!m) return { text };
+  return { text: text.replace(m[0], ' ').trim(), site: (m[1] || m[2]).toLowerCase() };
+}
+
+// Which searchable site a browser window is showing, going by "Something - YouTube - Google Chrome".
+function siteOf(title) {
+  if (/ - Google Search\b/i.test(title)) return 'google';
+  for (const [name, s] of Object.entries(SITES)) if (s.title && new RegExp(`(?:^|[-|\u2013] )${s.title}(?= [-|\u2013]|$)`, 'i').test(title)) return name;
+  return null;
+}
+
+const searchUrl = (site, query) => SITES[site].url + encodeURIComponent(query);
+
 // Exact name, then prefix, then every word present. Shorter names win ties.
 function findApp(query, apps) {
   const q = normalize(query).replace(/ app$/, '');
@@ -44,19 +73,23 @@ function parseOne(text, apps) {
 
   if (MEDIA[low]) return { do: 'key', keys: MEDIA[low], global: true };
   if (low === 'show desktop' || low === 'show the desktop') return { do: 'key', keys: 'win+d', global: true };
-  if ((m = /^(minimize|maximize|restore|close)(?: (?:the |this )?window| this)?$/.exec(low))) return { do: 'window', action: m[1] };
+  if ((m = /^(minimize|maximize|restore|close)(?: (?:the |this |that )?window| this| it| that)?$/.exec(low))) return { do: 'window', action: m[1] };
   if ((m = /^scroll (up|down|left|right)(?: (\d{1,2}))?$/.exec(low))) return { do: 'scroll', direction: m[1], amount: Number(m[2] || 5) };
   if ((m = /^press ((?:(?:ctrl|control|shift|alt|win)\s*\+\s*)*[a-z0-9]+)$/.exec(low))) return { do: 'key', keys: m[1].replace(/\s/g, '') };
-  if ((m = /^(search|google|open|go to|visit) (.+)$/i.exec(t))) {
+  if ((m = /^(search|google|open|go to|visit|look up|find) (.+)$/i.exec(t))) {
     const { text: rest, browser } = takeBrowser(m[2]);
-    const step = browser && parseOne(`${m[1]} ${rest}`, apps);
-    if (step && step.do === 'url') return { ...step, browser };
-    if (browser) return null;
+    if (browser) {
+      const step = parseOne(`${m[1]} ${rest}`, apps);
+      return step && (step.do === 'url' || step.do === 'search') ? { ...step, browser } : null;
+    }
   }
-  if ((m = /^(?:search|google)(?: (?:in|on) google)?(?: (?:for|the web for|about))? (.+?)(?: (?:in|on) google)?$/i.exec(t))) {
-    // "search on YouTube for cats" names another site, so leave it to the AI.
-    if (/^(?:in|on) /i.test(m[1])) return null;
-    return { do: 'url', url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1]) };
+  if ((m = /^(search|google|look up)(?: (?:for|about|the web for))? (.+)$/i.exec(t))) {
+    const { text: query, site } = takeSite(m[2]);
+    // "search in my documents for the lease" names a place this does not know.
+    if (!query || /^(?:in|on|my|this|the page|it) /i.test(query)) return null;
+    const step = { do: 'search', query };
+    if (site || /^google$/i.test(m[1])) step.site = site || 'google';
+    return step;
   }
   if ((m = /^(?:open|launch|start|go to|visit)(?: up)? (.+)$/i.exec(t))) {
     const what = m[1].replace(/^(?:the|my) /i, '');
@@ -94,4 +127,4 @@ function parse(text, apps = []) {
   return steps;
 }
 
-module.exports = { parse, findApp };
+module.exports = { parse, findApp, siteOf, searchUrl };

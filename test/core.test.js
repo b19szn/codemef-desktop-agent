@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parse } = require('../src/core/instant');
+const { parse, siteOf, searchUrl } = require('../src/core/instant');
 const { assess } = require('../src/core/safety');
 const { Agent, Stopped } = require('../src/core/agent');
 const { Codemef } = require('../src/core/codemef');
@@ -15,10 +15,12 @@ test('instant: plain commands need no AI', () => {
   assert.equal(parse('please open chrome.', apps)[0].appId, 'gc');
   assert.deepEqual(parse('open downloads', apps), [{ do: 'folder', folder: 'downloads' }]);
   assert.equal(parse('go to github.com/codemef', apps)[0].url, 'https://github.com/codemef');
-  assert.equal(parse('search for cats & dogs', apps)[0].url, 'https://www.google.com/search?q=cats%20%26%20dogs');
+  assert.deepEqual(parse('search for cats & dogs', apps), [{ do: 'search', query: 'cats & dogs' }]);
+  assert.equal(searchUrl('google', 'cats & dogs'), 'https://www.google.com/search?q=cats%20%26%20dogs');
   for (const s of ['search in Google where is Dhaka', 'search on google for where is Dhaka', 'search where is Dhaka in Google', 'Google where is Dhaka?'])
-    assert.equal(parse(s, apps)[0].url, 'https://www.google.com/search?q=where%20is%20Dhaka', s);
-  assert.equal(parse('search on YouTube for cats', apps), null);
+    assert.deepEqual(parse(s, apps), [{ do: 'search', query: 'where is Dhaka', site: 'google' }], s);
+  assert.deepEqual(parse('search on YouTube for cats', apps), [{ do: 'search', query: 'cats', site: 'youtube' }]);
+  assert.equal(parse('search in my documents for the lease', apps), null);
   assert.deepEqual(parse('press ctrl + s', apps), [{ do: 'key', keys: 'ctrl+s' }]);
 });
 
@@ -32,24 +34,78 @@ test('instant: anything unclear goes to the AI', () => {
 });
 
 test('instant: a named browser is used, and is not searched for', () => {
-  const q = 'https://www.google.com/search?q=where%20is%20Bangladesh';
-  for (const s of ['search where is Bangladesh in Chrome', 'search in Google Chrome where is Bangladesh', 'search on chrome for where is Bangladesh', 'google where is Bangladesh using the chrome browser'])
-    assert.deepEqual(parse(s, apps), [{ do: 'url', url: q, browser: 'chrome' }], s);
+  for (const s of ['search where is Bangladesh in Chrome', 'search in Google Chrome where is Bangladesh', 'search on chrome for where is Bangladesh', 'search where is Bangladesh using the chrome browser'])
+    assert.deepEqual(parse(s, apps), [{ do: 'search', query: 'where is Bangladesh', browser: 'chrome' }], s);
   assert.deepEqual(parse('open github.com in edge', apps), [{ do: 'url', url: 'https://github.com', browser: 'edge' }]);
-  assert.deepEqual(parse('search where is Bangladesh', apps), [{ do: 'url', url: q }]);
+  assert.deepEqual(parse('search where is Bangladesh', apps), [{ do: 'search', query: 'where is Bangladesh' }]);
   assert.equal(parse('search how to knit in winter', apps)[0].browser, undefined);
   assert.equal(parse('open chrome and search where is Bangladesh', apps).length, 2);
 });
 
-test('agent: pages go to the browser in use, or the default if none is open', async () => {
+// A browser window that is in front, on the given page.
+function browserDesktop(title, process = 'chrome') {
+  const win = { hwnd: 9, title, process };
+  let bar = 0;
+  const d = fakeDesktop({
+    windows: () => [win], active: () => win, browserWindow: ({ hwnd }) => (/chrome|msedge/.test(win.process) ? { ...win, asked: hwnd } : null),
+    focused: () => ({ editable: true, role: 'edit', length: bar, pid: 1 }), type: ({ text }) => { bar += text.length; return true; },
+    key: ({ keys }) => { if (keys === 'ctrl+t') bar = 0; if (keys === 'enter') win.title = 'Loaded - Google Chrome'; return true; },
+    openUrl: () => '',
+  });
+  d.typed = () => d.did('type').map((x) => x.text).join('');
+  return d;
+}
+const recent = (title, process) => ({ window: { hwnd: 9, title, process }, at: Date.now(), history: [{ request: 'open it', result: 'Done.', window: title }] });
+
+test('context: a search goes to the window the last request opened, in a new tab', async () => {
+  const d = browserDesktop('Google - Google Chrome');
+  const r = await new Agent({ desktop: d, ai: {}, context: recent('Google - Google Chrome', 'chrome') }).run('search dhaka');
+  assert.equal(r.instant, true);
+  assert.equal(d.typed(), 'https://www.google.com/search?q=dhaka');
+  assert.equal(d.did('browserWindow')[0].hwnd, 9);
+  assert.ok(d.did('type').every((x) => x.hwnd === 9));
+  assert.deepEqual(d.did('key').map((k) => k.keys), ['ctrl+t', 'delete', 'enter']);
+  assert.equal(d.did('openUrl').length, 0);
+});
+
+test('context: with only the profile picker open, it asks instead of using another browser', async () => {
+  const d = browserDesktop('Google Chrome');
+  const call = d.call;
+  d.call = (cmd, a) => (cmd === 'browserWindow' ? Promise.resolve(null) : call(cmd, a));
+  await assert.rejects(new Agent({ desktop: d, ai: {}, openUrl: () => assert.fail(), context: recent('Google Chrome', 'chrome') }).run('search dhaka'), /which profile/);
+  assert.equal(d.did('openUrl').length, 0);
+});
+
+test('context: opening a browser that is already open goes to its window', async () => {
+  const d = browserDesktop('News - Google Chrome');
+  await new Agent({ desktop: d, ai: {} }).run('open chrome');
+  assert.equal(d.did('launch').length, 0);
+  assert.equal(d.did('focus')[0].hwnd, 9);
+});
+
+test('context: on YouTube, search means YouTube, unless another place is named', async () => {
+  const go = async (say) => { const d = browserDesktop('Home - YouTube - Google Chrome'); await new Agent({ desktop: d, ai: {}, context: {} }).run(say); return d.typed(); };
+  assert.match(await go('search dhaka'), /^https:\/\/www\.youtube\.com\/results\?search_query=dhaka$/);
+  assert.match(await go('google dhaka'), /^https:\/\/www\.google\.com/);
+  assert.equal(siteOf('youtube - Google Search - Google Chrome'), 'google');
+  assert.equal(siteOf('YouTube - Google Chrome'), 'youtube');
+});
+
+test('context: a search after opening another app goes to the AI, with what happened before', async () => {
+  const d = browserDesktop('Spotify Premium', 'Spotify');
+  const ai = script('Searched in Spotify.');
+  const context = recent('Spotify Premium', 'Spotify');
+  const r = await new Agent({ desktop: d, ai, context }).run('search arijit singh');
+  assert.equal(r.text, 'Searched in Spotify.');
+  assert.match(ai.seen[0][1].content, /<earlier>[\s\S]*Spotify Premium[\s\S]*New request: search arijit singh/);
+  assert.equal(context.history.at(-1).request, 'search arijit singh');
+});
+
+test('context: old or closed windows are forgotten, and the default browser is the last resort', async () => {
   const used = [];
-  const go = (desktop) => new Agent({ desktop, ai: {}, openUrl: (u) => used.push(u) }).run('search cats');
-  const open = fakeDesktop({ openUrl: () => 'chrome' });
-  await go(open);
-  assert.equal(open.did('openUrl').length, 1);
-  assert.equal(used.length, 0);
-  await go(fakeDesktop({ openUrl: () => '' }));
-  assert.equal(used.length, 1);
+  const old = { ...recent('Spotify', 'Spotify'), at: Date.now() - 3600e3 };
+  await new Agent({ desktop: browserDesktop('Spotify', 'Spotify'), ai: {}, openUrl: (u) => used.push(u), context: old }).run('search dhaka');
+  assert.deepEqual(used, ['https://www.google.com/search?q=dhaka']);
 });
 
 test('safety: risky actions are held, ordinary ones are not', () => {
