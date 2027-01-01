@@ -1,4 +1,6 @@
 'use strict';
+const { parseWindow } = require('./close');
+
 // The instant lane: plain commands that run on this PC with no AI request.
 // parse() returns a list of steps, or null when the request needs the AI.
 
@@ -66,26 +68,15 @@ function findApp(query, apps) {
   return best && best.app;
 }
 
-// Is this window one of the named app's? Goes by the program and the end of the title,
-// so a web page about Notepad is not Notepad.
-function isWindowOf(win, name) {
-  const squash = (s) => normalize(s).replace(/ /g, '');
-  const want = squash(name.replace(/^(?:google|microsoft|mozilla) /i, ''));
-  if (!want || win.title === 'Program Manager') return false;
-  const end = squash(win.title.split(/ [-\u2013\u2014] /).pop().replace(/[\u200b-\u200f]/g, '')).replace(/^(?:google|microsoft|mozilla)(?=.)/, '');
-  return squash(win.process) === want || end === want;
-}
-
 function parseOne(text, apps) {
-  const t = text.trim().replace(/^(?:please|can you|could you)\s+/i, '').replace(/[.!?]+$/, '').trim();
+  const t = text.trim().replace(/^(?:(?:please|can you|could you|would you|ok|okay|hey|now|so|just),?\s+)+/i, '').replace(/[.!?]+$/, '').replace(/,? (?:please|for me|right now)$/i, '').trim();
   const low = t.toLowerCase();
   let m;
 
   if (MEDIA[low]) return { do: 'key', keys: MEDIA[low], global: true };
   if (low === 'show desktop' || low === 'show the desktop') return { do: 'key', keys: 'win+d', global: true };
-  if ((m = /^(minimize|maximize|restore|close)(?: (?:the |this |that )?window| this| it| that)?$/.exec(low))) return { do: 'window', action: m[1] };
-  if ((m = /^(minimize|maximize|restore|close|quit|exit)( all)?(?: of)?(?: the| my)? (.+?)(?: (?:app|windows?))?$/.exec(low)))
-    return { do: 'window', action: /quit|exit/.test(m[1]) ? 'close' : m[1], name: m[3], all: !!m[2] };
+  const onWindow = parseWindow(t);
+  if (onWindow) return onWindow;
   if ((m = /^scroll (up|down|left|right)(?: (\d{1,2}))?$/.exec(low))) return { do: 'scroll', direction: m[1], amount: Number(m[2] || 5) };
   if ((m = /^press ((?:(?:ctrl|control|shift|alt|win)\s*\+\s*)*[a-z0-9]+)$/.exec(low))) return { do: 'key', keys: m[1].replace(/\s/g, '') };
   if ((m = /^(search|google|open|go to|visit|look up|find) (.+)$/i.exec(t))) {
@@ -139,4 +130,4 @@ function parse(text, apps = []) {
   return steps;
 }
 
-module.exports = { parse, findApp, isWindowOf, siteOf, searchUrl };
+module.exports = { parse, findApp, siteOf, searchUrl };

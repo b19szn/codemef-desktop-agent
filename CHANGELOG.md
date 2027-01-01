@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9
+
+- When an app asks about unsaved work before it closes, the question appears in the bar. Answer with a button or by voice: "save", "don't save" or "cancel".
+- "Close Notepad without saving" answers it in advance.
+- Closing understands more wording ("close this app", "close the browser", "close the tab") and slightly misheard names.
+
 ## 0.1.8
 
 - Fixed: after opening an app, the microphone could stay off while the bar said "What next?". Codemef now keeps trying until it is really on.

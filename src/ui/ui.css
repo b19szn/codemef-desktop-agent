@@ -13,7 +13,7 @@ p { margin: 0; overflow-wrap: anywhere; }
 button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 8px 14px; background: var(--brand); color: var(--on); cursor: pointer; }
 button.quiet { background: var(--field); color: var(--ink); font-weight: 500; }
 :is(button, select, input[type=checkbox]):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-#settings, #approval, #message { padding: 14px 18px; border-bottom: 1px solid var(--line); }
+#settings, #approval, #message, #choices { padding: 14px 18px; border-bottom: 1px solid var(--line); }
 #message { max-height: 200px; overflow-y: auto; white-space: pre-wrap; user-select: text; }
 #message.error { color: var(--brand); }
 #settings { display: grid; gap: 12px; justify-items: start; }

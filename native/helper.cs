@@ -246,7 +246,10 @@ static class Program
             case "minimize": Native.ShowWindow(h, 6); break;
             case "maximize": Native.ShowWindow(h, 3); break;
             case "restore": Native.ShowWindow(h, 9); break;
-            case "close": Native.PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); break;
+            case "close":
+                if (!Native.PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero))
+                    throw new HelperException("Windows did not allow that. The app may be running as administrator, so close it yourself.");
+                break;
             default: throw new HelperException("Unknown window action.");
         }
     }

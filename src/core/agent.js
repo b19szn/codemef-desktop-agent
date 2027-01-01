@@ -1,16 +1,17 @@
 'use strict';
-const { parse, findApp, isWindowOf, siteOf, searchUrl } = require('./instant');
+const { parse, findApp, siteOf, searchUrl } = require('./instant');
+const { findWindows, findQuestion, pickOption, BROWSER } = require('./close');
 const { assess } = require('./safety');
 const { TOOLS, SYSTEM, screenText } = require('./tools');
 
 const MAX_TURNS = 40;
 const SETTLE_MS = 180;
 
-const BROWSER = /^(chrome|msedge|firefox|brave|opera|vivaldi|avastbrowser)$/i;
 const BROWSER_APP = /\b(chrome|edge|firefox|brave|opera|vivaldi|avast)\b/i;
 const picker = (w) => !!w && BROWSER.test(w.process) && !/^firefox$/i.test(w.process) && !w.title.includes(' - ');
 const PICK = 'The browser is asking which profile to use. Choose one first.';
 const RECENT_MS = 10 * 60 * 1000;
+const appName = (w) => w.title.split(/ [-\u2013\u2014] /).pop().trim() || w.process;
 
 class Stopped extends Error { constructor() { super('Stopped.'); } }
 
@@ -26,23 +27,35 @@ class Agent {
     this.signal = signal;
     this.request = request;
     this.note = '';
+    // An app was asking something, such as whether to save. Is this the answer?
+    const { asking } = this.context;
+    if (asking) {
+      const option = Date.now() - asking.at < RECENT_MS && pickOption(request, asking.options);
+      if (option) { await this.answer(option); return this.finish(request); }
+      this.context.asking = null;
+    }
     const steps = parse(request, this.desktop.apps);
     if (steps) {
       let opened = null;
       for (const step of steps) {
         // "search Dhaka" right after opening, say, Spotify is about Spotify. The AI can work that out.
         if (step.do === 'search' && !(await this.searchOnWeb(step))) return { text: await this.remember(request, this.think(request)), instant: false };
-        if (step.do === 'window' && step.name && !(await this.namedWindow(step))) return { text: await this.remember(request, this.think(request)), instant: false };
+        if (step.do === 'window' && !(await this.namedWindow(step))) return { text: await this.remember(request, this.think(request)), instant: false };
         if (step.do === 'type' && opened) await this.typeInNewApp(step, opened);
-        else if (step.do !== 'search' && !(step.do === 'window' && step.name)) await this.instant(step);
+        else if (step.do !== 'search' && step.do !== 'window') await this.instant(step);
         opened = step.do === 'app' ? step.name : null;
         if (step.do === 'app') { this.context.window = await this.desktop.call('active'); this.context.at = Date.now(); }
       }
-      const asking = picker(await this.desktop.call('active'));
-      const text = await this.remember(request, asking ? PICK : this.note || 'Done.');
-      return { text, instant: !asking, note: !!this.note };
+      return this.finish(request);
     }
     return { text: await this.remember(request, this.think(request)), instant: false };
+  }
+
+  async finish(request) {
+    const noProfile = picker(await this.desktop.call('active'));
+    const text = await this.remember(request, noProfile ? PICK : this.note || 'Done.');
+    const { asking } = this.context;
+    return { text, instant: !noProfile, note: !!this.note, choices: asking ? asking.options.map((o) => o.name) : [] };
   }
 
   // Records what was asked, how it ended and which window it ended in.
@@ -73,34 +86,102 @@ class Agent {
     return true;
   }
 
-  // Closes, minimizes or maximizes an app by name. The window used last comes first.
-  // Returns false when the name fits no window and no installed app.
-  async namedWindow({ action, name, all }) {
+  // Closes, minimizes or maximizes an app by name, or the window in front when no name is given.
+  // Of several windows, the one used last comes first. Returns false when the name fits nothing.
+  async namedWindow({ action, name, all, discard }) {
     const d = this.desktop;
-    const found = (await d.call('windows')).filter((w) => isWindowOf(w, name));
-    if (!found.length) {
-      const app = findApp(name, d.apps);
-      if (app && isWindowOf({ title: app.name, process: '' }, name)) throw new Error(`${app.name} is not open.`);
-      return false;
+    const windows = await d.call('windows');
+    const tab = action === 'closeTab';
+    let found;
+    if (name) {
+      found = findWindows(windows, name, { guess: false });
+      if (!found.length) {
+        const app = findApp(name, d.apps);
+        if (app && findWindows([{ title: app.name, process: '' }], name, { guess: false }).length) throw new Error(`${app.name} is not open.`);
+        found = findWindows(windows, name);
+      }
+    } else {
+      const active = await d.call('active');
+      found = windows.filter((w) => w.hwnd === active.hwnd);
+      if (!found.length) throw new Error('No window is open.');
     }
+    if (!found.length) return false;
     const last = await this.previous();
     const one = found.find((w) => last && w.hwnd === last.hwnd) || found.find((w) => !w.minimized) || found[0];
-    for (const w of all ? found : [one]) { this.check(); await this.windowAction(action, w); }
+    if (tab) {
+      // Only apps known to have tabs. Elsewhere this shortcut can close more than a tab.
+      if (!BROWSER.test(one.process) && !/^notepad$/i.test(one.process)) return false;
+      await d.call('focus', { hwnd: one.hwnd });
+      await d.call('key', { hwnd: one.hwnd, keys: 'ctrl+w' });
+      await this.sleep(500);
+      await this.askedBeforeClosing(one, []);
+      return true;
+    }
+    if (action === 'close') await this.closeAll(all ? found : [one], discard);
+    else for (const w of all ? found : [one]) { this.check(); await d.call('window', { hwnd: w.hwnd, action }); }
     return true;
   }
 
   // Closing is the same as pressing the window's X, so an app with unsaved work still asks.
-  async windowAction(action, win) {
+  // Its question goes to the user, and the rest of the windows wait for the answer.
+  async closeAll(list, discard) {
     const d = this.desktop;
-    const { hwnd } = win;
-    await d.call('window', { hwnd, action });
-    if (action !== 'close') return;
-    for (let i = 0; i < 20; i++) {
-      await this.sleep(100);
-      if (!(await d.call('windows')).some((w) => w.hwnd === hwnd)) return;
+    for (let n = 0; n < list.length; n++) {
+      this.check();
+      this.status('Closing');
+      await d.call('window', { hwnd: list[n].hwnd, action: 'close' });
+      if (await this.waitClosed(list[n], list.slice(n + 1), discard)) continue;
+      if (!discard || !this.context.asking) return;
+      const answer = this.context.asking.options.find((o) => o.kind === 'no');
+      if (!answer) return;
+      if (!(await this.answer(answer, false))) return;
     }
-    await d.call('focus', { hwnd }).catch(() => {});
-    this.note = 'The window is still open. It may be asking whether to save.';
+  }
+
+  // True once the window is gone. Otherwise leaves the app's question, or a note, for the user.
+  async waitClosed(win, rest, discard) {
+    const d = this.desktop;
+    const open = async () => (await d.call('windows')).some((w) => w.hwnd === win.hwnd);
+    for (let i = 0; i < 25; i++) {
+      await this.sleep(100);
+      if (!(await open())) return true;
+      if (i >= 3 && i % 3 === 0 && (await this.askedBeforeClosing(win, rest, discard))) return false;
+    }
+    this.note = `${appName(win)} did not close. It may be busy or waiting for something in its window.`;
+    return false;
+  }
+
+  // Is the app asking something? Puts the question in the bar and remembers how to answer it.
+  async askedBeforeClosing(win, rest, discard) {
+    const d = this.desktop;
+    await d.call('focus', { hwnd: win.hwnd }).catch(() => {}); // refused while its own dialog is in front
+    const front = await d.call('active');
+    if (front.hwnd !== win.hwnd && front.process !== win.process) return false;
+    const question = findQuestion(await d.call('snapshot'));
+    if (!question) return false;
+    this.context.asking = { win, rest, discard, front: front.hwnd, at: Date.now(), options: question.options };
+    this.note = question.text || (/^save as/i.test(front.title)
+      ? `${appName(win)} needs a name and a place for the file. Set them in its window, then save.`
+      : `${appName(win)} is asking before it closes.`);
+    return true;
+  }
+
+  // Presses the button the user chose. Returns true once the window is gone.
+  async answer(option, more = true) {
+    const d = this.desktop;
+    const { win, rest, front, discard } = this.context.asking;
+    this.context.asking = null;
+    this.note = '';
+    await d.call('focus', { hwnd: front });
+    // Ids change with every look, so find the button again.
+    const now = findQuestion(await d.call('snapshot'));
+    const button = now && now.options.find((o) => o.name === option.name);
+    if (!button) throw new Error('That question is no longer on the screen.');
+    await d.call('click', { hwnd: front, element: button.element });
+    if (option.kind === 'cancel' || /^(no|stay)$/i.test(option.name)) { await this.sleep(300); return !(await d.call('windows')).some((w) => w.hwnd === win.hwnd); }
+    const closed = await this.waitClosed(win, rest, discard);
+    if (closed && more && rest.length) await this.closeAll(rest, discard);
+    return closed;
   }
 
   check() { if (this.signal && this.signal.aborted) throw new Stopped(); }
@@ -121,7 +202,6 @@ class Agent {
       case 'app': this.status(`Opening ${step.name}`); return this.openApp(step);
       case 'url': return this.visit(step.url, step.browser);
       case 'folder': return this.openFolder(step.folder);
-      case 'window': return d.call('window', { action: step.action });
       case 'scroll': return d.call('scroll', { direction: step.direction, amount: step.amount });
       case 'key': return step.global ? d.call('key', { keys: step.keys }) : this.act(step);
       case 'type': await this.act(step); return this.confirmTyped(step.text);
@@ -291,14 +371,15 @@ class Agent {
       case 'close_window': {
         const q = String(a.title);
         const open = await d.call('windows');
-        const win = open.find((w) => w.title === q) || open.find((w) => isWindowOf(w, q)) || open.find((w) => w.title.toLowerCase().includes(q.toLowerCase()));
+        const win = open.find((w) => w.title === q) || findWindows(open, q)[0] || open.find((w) => w.title.toLowerCase().includes(q.toLowerCase()));
         if (!win) throw new Error(`No open window matches "${q}".`);
         // No question when the user's own words asked for it.
         if (this.askAlways || !/\b(close|quit|exit)\b/i.test(this.request)) {
           this.status('Waiting for you');
           if (!(await this.approve(`Close "${win.title}"`))) { const e = new Error('The user declined this action.'); e.declined = true; throw e; }
         }
-        await this.windowAction('close', win);
+        await this.closeAll([win]);
+        this.context.asking = null; // the AI sees the question on the screen itself
         if (this.note) { const e = new Error(this.note); this.note = ''; throw e; }
         return;
       }

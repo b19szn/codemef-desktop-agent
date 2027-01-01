@@ -191,7 +191,7 @@ else {
       const hwnd = barHandle();
       // An app that is still opening can take the focus at any point, so try a few times.
       for (let i = 0; i < 4 && wantVoice && !running; i++) {
-        if (i && (await desktop.call('front', { hwnd })).moved) return false;
+        if (i && (await desktop.call('front', { hwnd })).moved) return null; // the user went elsewhere, which is not a fault
         // Voice typing stays tied to the window it started in, so always start it fresh in the bar.
         await desktop.call('voice', { on: false });
         if (!win.isVisible()) win.show();

@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parse, siteOf, searchUrl } = require('../src/core/instant');
+const { findWindows } = require('../src/core/close');
 const { assess } = require('../src/core/safety');
 const { Agent, Stopped } = require('../src/core/agent');
 const { Codemef } = require('../src/core/codemef');
@@ -135,10 +136,77 @@ test('windows: not open, unsaved work, and names that are not apps', async () =>
   const chrome = pad(1, 'News - Google Chrome', 'chrome');
   await assert.rejects(new Agent({ desktop: windowsDesktop([chrome]), ai: {} }).run('close notepad'), /Notepad is not open/);
   const r = await new Agent({ desktop: windowsDesktop([pad(2, 'a - Notepad')], true), ai: {} }).run('close notepad');
-  assert.match(r.text, /still open/);
+  assert.match(r.text, /did not close/);
   assert.equal(r.note, true);
-  const ai = await new Agent({ desktop: windowsDesktop([chrome]), ai: script('Closed the tab.') }).run('close the second tab');
-  assert.equal(ai.text, 'Closed the tab.');
+  const ai = await new Agent({ desktop: windowsDesktop([chrome]), ai: script('Closed it.') }).run('close the popup about cookies');
+  assert.equal(ai.text, 'Closed it.');
+});
+
+test('windows: the ways people say it', () => {
+  for (const s of ['close the notepad', 'Close this notepad.', 'close notepad please', 'okay, now close the notepad', 'can you please close that notepad window', 'close down notepad', 'quit notepad', 'close the notepad file'])
+    assert.deepEqual(parse(s, apps), [{ do: 'window', action: 'close', name: 'notepad', all: false }], s);
+  for (const s of ['close it', 'close this', 'close the app', 'close this window', 'close the current window', 'close']) assert.equal(parse(s, apps)[0].name, '', s);
+  assert.equal(parse('close notepad without saving', apps)[0].discard, true);
+  assert.equal(parse("close notepad and don't save", apps)[0].discard, true);
+  assert.deepEqual(parse('close the chrome tab', apps), [{ do: 'window', action: 'closeTab', name: 'chrome', all: false }]);
+  assert.equal(parse('close all windows', apps), null);
+});
+
+test('windows: names find the right program, even misheard', () => {
+  const all = [pad(1, 'Report - Word', 'WINWORD'), pad(2, 'D: - File Explorer', 'explorer'), pad(3, 'News - Microsoft\u200b Edge', 'msedge'), pad(4, 'x - Notepad'), pad(5, 'Calculator', 'ApplicationFrameHost'), pad(6, 'word games - Google Chrome', 'chrome'), pad(7, 'Spotify Premium', 'Spotify')];
+  const is = (name, ...want) => assert.deepEqual(findWindows(all, name).map((w) => w.hwnd), want, name);
+  is('word', 1); is('microsoft word', 1); is('file explorer', 2); is('edge', 3); is('microsoft edge', 3); is('note pad', 4); is('not pad', 4);
+  is('calculater', 5); is('the browser'.slice(4), 3, 6); is('chrome', 6); is('spotify', 7); is('photoshop'); is('cookies');
+});
+
+// Notepad with unsaved text: closing it raises a question with three buttons.
+function unsavedDesktop(list) {
+  let open = [...list], asking = null;
+  const button = (id, name) => ({ id, role: 'button', name });
+  const d = fakeDesktop({
+    windows: () => open, active: () => open.find((w) => w === asking) || open[0],
+    window: ({ hwnd }) => { const w = open.find((x) => x.hwnd === hwnd); if (w.title.startsWith('*')) asking = w; else open = open.filter((x) => x !== w); return true; },
+    snapshot: () => ({ title: '', process: 'Notepad', elements: asking ? [{ id: 1, role: 'text', name: `Save changes to ${asking.hwnd}?` }, button(2, 'Save'), button(3, 'Don\u2019t save'), button(4, 'Cancel')] : [button(9, 'Save')] }),
+    click: ({ element }) => { if (element !== 4) open = open.filter((w) => w !== asking); asking = null; return true; },
+  });
+  d.apps = apps;
+  d.open = () => open.map((w) => w.hwnd);
+  return d;
+}
+
+test('windows: unsaved work is asked about, and the answer is carried out', async () => {
+  for (const [say, left, clicked] of [["don't save", [], 3], ['Save it.', [], 2], ['cancel', [2], 4], ['Don\u2019t save', [], 3]]) {
+    const d = unsavedDesktop([pad(2, '*a - Notepad')]);
+    const context = {};
+    const run = (x) => new Agent({ desktop: d, ai: {}, approve: () => assert.fail('asked twice'), context }).run(x);
+    const r = await run('close the notepad');
+    assert.equal(r.text, 'Save changes to 2?');
+    assert.equal(r.choices.length, 3);
+    assert.deepEqual(d.open(), [2]);
+    const after = await run(say);
+    assert.deepEqual(d.open(), left, say);
+    assert.equal(d.did('click')[0].element, clicked);
+    assert.deepEqual(after.choices, []);
+    assert.equal(context.asking, null);
+  }
+});
+
+test('windows: nothing is discarded unless the user said so, and a list carries on after each answer', async () => {
+  const list = [pad(2, '*a - Notepad'), pad(3, 'b - Notepad'), pad(4, '*c - Notepad')];
+  let d = unsavedDesktop(list);
+  const context = {};
+  const run = (x) => new Agent({ desktop: d, ai: script('ok'), context }).run(x);
+  await run('close all notepad windows');
+  assert.deepEqual(d.open(), [2, 3, 4]);
+  assert.equal((await run("don't save")).text, 'Save changes to 4?');
+  assert.deepEqual(d.open(), [4]);
+  await run('what time is it');
+  assert.equal(context.asking, null);
+  assert.deepEqual(d.open(), [4]);
+
+  d = unsavedDesktop(list);
+  await run('close all notepad windows without saving');
+  assert.deepEqual(d.open(), []);
 });
 
 test('windows: the AI may close a window unasked only if the user said so', async () => {

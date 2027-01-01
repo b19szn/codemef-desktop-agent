@@ -17,6 +17,21 @@ function say(text, error = false) {
   $('message').textContent = text || '';
   $('message').hidden = !text;
   $('message').classList.toggle('error', error);
+  offer([]);
+}
+
+// Buttons for a question an app is asking. Saying the words does the same.
+let choices = [];
+function offer(names) {
+  choices = names;
+  $('choices').hidden = !names.length;
+  $('choices').replaceChildren(...names.map((name, i) => {
+    const b = document.createElement('button');
+    b.textContent = name;
+    if (i) b.className = 'quiet';
+    b.onclick = () => { $('text').value = name; $('ask').requestSubmit(); };
+    return b;
+  }));
 }
 
 function apply(s) {
@@ -48,7 +63,7 @@ $('ask').onsubmit = async (e) => {
   stopListening();
   const text = $('text').value.trim();
   if (!text) { $('text').focus(); return; }
-  if (spoken && DONE.test(text)) { $('text').value = ''; return api.hide(); }
+  if (spoken && !choices.length && DONE.test(text)) { $('text').value = ''; return api.hide(); }
   say('');
   working = true;
   $('status').textContent = 'Working';
@@ -56,7 +71,7 @@ $('ask').onsubmit = async (e) => {
   const r = await api.run(text);
   working = false;
   if (r.error) say(r.error, true);
-  else { say(r.instant && !r.note ? '' : r.text); $('text').value = ''; }
+  else { say(r.instant && !r.note ? '' : r.text); $('text').value = ''; offer(r.choices || []); }
   draw();
   if (spoken && $('autoListen').checked && r.text !== 'Stopped.') listen({ again: true });
 };
@@ -96,12 +111,13 @@ async function listen({ again = false } = {}) {
   $('text').value = '';
   $('text').placeholder = 'Starting the microphone';
   $('text').focus();
-  $('mic').textContent = 'Cancel';
+  $('mic').textContent = 'Stop mic';
   const mine = (listening = { end: setTimeout(rest, silence), check: null });
   const on = await api.listen(true).catch(() => false);
   if (listening !== mine) return;
+  if (on === null) return rest();
   if (!on) { stopListening(); return say('The microphone did not start. Press Speak to try again, or type instead.', true); }
-  $('text').placeholder = again ? 'What next?' : 'Speak now. It runs when you stop.';
+  $('text').placeholder = choices.length ? 'Say or press your answer' : again ? 'What next?' : 'Speak now. It runs when you stop.';
   // Windows can switch voice typing off by itself. Turn it back on while the bar says it is listening.
   // Another window can also take the focus, and the words with it.
   let busy = false;
