@@ -188,23 +188,32 @@ else {
     // Returns false when listening has to stop, because the user went to another window.
     const barHandle = () => Number(win.getNativeWindowHandle().readBigUInt64LE());
     const takeVoice = async () => {
-      // Voice typing stays tied to the window it started in, so always start it fresh in the bar.
-      await desktop.call('voice', { on: false });
-      if (!win.isVisible()) win.show();
-      await desktop.call('focus', { hwnd: barHandle() });
-      win.webContents.focus();
-      return wantVoice && desktop.call('voice', { on: true });
+      const hwnd = barHandle();
+      // An app that is still opening can take the focus at any point, so try a few times.
+      for (let i = 0; i < 4 && wantVoice && !running; i++) {
+        if (i && (await desktop.call('front', { hwnd })).moved) return false;
+        // Voice typing stays tied to the window it started in, so always start it fresh in the bar.
+        await desktop.call('voice', { on: false });
+        if (!win.isVisible()) win.show();
+        try { await desktop.call('focus', { hwnd }); } catch { continue; }
+        win.webContents.focus();
+        if (!wantVoice) return false;
+        if (await desktop.call('voice', { on: true, hwnd })) return true;
+      }
+      return false;
     };
     handle('listen', async (start) => {
       const failed = await ready;
       if (failed) throw new Error(failed.error);
       if (running) return false;
-      if (start) { wantVoice = true; await desktop.call('front', { hwnd: barHandle() }); return takeVoice(); }
+      if (start) wantVoice = true;
       if (!wantVoice) return false;
-      const { front, moved } = await desktop.call('front', { hwnd: barHandle() });
-      if (front) return desktop.call('voice', { on: true });
-      if (moved || Date.now() > settling) return false;
-      if (!app.isPackaged) console.log('took focus back');
+      const { front, moved, recording } = await desktop.call('front', { hwnd: barHandle() });
+      if (!start) {
+        if (front && recording) return true;
+        if (!front && (moved || Date.now() > settling)) return false;
+        if (!app.isPackaged) console.log(front ? 'microphone back on' : 'took focus back');
+      }
       return takeVoice();
     });
     handle('unlisten', () => voiceOff());

@@ -172,7 +172,7 @@ static class Program
             case "type": return TypeText(a);
             case "holds": return Holds(a.Str("text"));
             case "key": Expect(a); Key(a.Str("keys")); return true;
-            case "voice": return Voice(a.Bool("on"));
+            case "voice": return Voice(a.Bool("on"), new IntPtr(a.Long("hwnd")));
             case "scroll": Expect(a); Scroll(a); return true;
         }
         throw new HelperException("Unknown command " + cmd);
@@ -319,7 +319,7 @@ static class Program
     {
         bool moved = false;
         foreach (int k in new[] { 0x01, 0x02, 0x09, 0x5B, 0x5C }) if (Native.GetAsyncKeyState(k) != 0) moved = true;
-        return new Dictionary<string, object> { { "front", Native.GetForegroundWindow() == h }, { "moved", moved } };
+        return new Dictionary<string, object> { { "front", Native.GetForegroundWindow() == h }, { "moved", moved }, { "recording", Recording.By("TextInputHost") } };
     }
 
     // Opens a page in the named browser, or else the one used most recently.
@@ -676,14 +676,20 @@ static class Program
     }
 
     // Turns Windows voice typing on or off. Its shortcut only toggles, so check before and after.
-    static object Voice(bool on)
+    // After another window took the focus, the first press may only close the old panel, so press again.
+    // Stops early if the given window is no longer in front, as the words would go elsewhere.
+    static object Voice(bool on, IntPtr window)
     {
-        if (Recording.By("TextInputHost") == on) return on;
-        Key("win+h");
-        for (int i = 0; i < 40; i++)
+        for (int press = 0; press < 4; press++)
         {
-            Thread.Sleep(75);
             if (Recording.By("TextInputHost") == on) return on;
+            if (window != IntPtr.Zero && Native.GetForegroundWindow() != window) return !on;
+            Key("win+h");
+            for (int i = 0; i < 24; i++)
+            {
+                Thread.Sleep(50);
+                if (Recording.By("TextInputHost") == on) return on;
+            }
         }
         return !on;
     }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+
+- Fixed: after opening an app, the microphone could stay off while the bar said "What next?". Codemef now keeps trying until it is really on.
+- A spoken request that is clearly unfinished, such as "write a paragraph about", gets a longer pause before it runs.
+- Asked to write something, the AI puts the text into the app that is open.
+
 ## 0.1.7
 
 - Fixed: typed text could arrive garbled, with repeated letters, in Notepad and similar apps. Codemef now also checks the text after typing it.

@@ -1,7 +1,7 @@
 {
   "name": "codemef-desktop-agent",
   "productName": "Codemef Desktop Agent",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Open-source Skydive alternative for Windows. Tell your PC what to do, and simple commands run instantly. Works with your Codemef account.",
   "license": "Apache-2.0",
   "author": "Codemef",
