@@ -151,6 +151,7 @@ static class Program
             case "ping": return "pong";
             case "apps": return Apps();
             case "launch": Launch(a.Str("appId")); return true;
+            case "openUrl": return OpenUrl(a.Str("url"), a.Str("browser"));
             case "windows": return Windows();
             case "active": return Describe(Target());
             case "focus": Focus(new IntPtr(a.Long("hwnd"))); return Describe(new IntPtr(a.Long("hwnd")));
@@ -284,6 +285,45 @@ static class Program
     {
         if (appId.Length == 0 || appId.Contains("\"")) throw new HelperException("Bad app id.");
         Process.Start(new ProcessStartInfo("explorer.exe", "\"shell:AppsFolder\\" + appId + "\"") { UseShellExecute = false });
+    }
+
+    static readonly Dictionary<string, string> Browsers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+        {"chrome","chrome"}, {"edge","msedge"}, {"firefox","firefox"}, {"brave","brave"}, {"opera","opera"}, {"vivaldi","vivaldi"}, {"avast","avastbrowser"} };
+
+    static string ProcessOf(IntPtr h) { try { return Process.GetProcessById((int)PidOf(h)).ProcessName; } catch (ArgumentException) { return ""; } }
+
+    // Opens a page in the named browser, or else the one used most recently.
+    // Returns its process name, or "" when none is open, so the caller can use the Windows default.
+    static object OpenUrl(string address, string browser)
+    {
+        Uri uri;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
+            throw new HelperException("Only http and https addresses can be opened.");
+        string want = null;
+        if (browser.Length > 0 && !Browsers.TryGetValue(browser, out want)) throw new HelperException("Unknown browser \"" + browser + "\".");
+
+        // Windows lists windows from front to back, so the first match is the most recent.
+        var open = AppWindows().Where(h => want != null ? string.Equals(ProcessOf(h), want, StringComparison.OrdinalIgnoreCase)
+            : Browsers.Values.Contains(ProcessOf(h), StringComparer.OrdinalIgnoreCase)).OrderBy(h => Native.IsIconic(h)).ToList();
+        string exe = null;
+        if (open.Count > 0)
+        {
+            want = ProcessOf(open[0]);
+            exe = Process.GetProcessById((int)PidOf(open[0])).MainModule.FileName;
+            // In front first, so the browser may keep the focus when the page opens.
+            try { Focus(open[0]); } catch (HelperException) { }
+        }
+        else if (want != null)
+        {
+            foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+                using (var k = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\" + want + ".exe"))
+                    if (exe == null && k != null) exe = (k.GetValue("") as string ?? "").Trim('"');
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) throw new HelperException("That browser is not installed.");
+        }
+        else return "";
+        // AbsoluteUri escapes quotes and spaces, so the address stays a single argument.
+        Process.Start(new ProcessStartInfo(exe, "\"" + uri.AbsoluteUri + "\"") { UseShellExecute = false });
+        return want;
     }
 
     // ---- reading the screen ----

@@ -31,6 +31,27 @@ test('instant: anything unclear goes to the AI', () => {
   for (const s of ['open the second email', 'write an email to Sam', 'open notepad and find my notes', 'book a flight', '', 'open file.exe and run it']) assert.equal(parse(s, apps), null, s);
 });
 
+test('instant: a named browser is used, and is not searched for', () => {
+  const q = 'https://www.google.com/search?q=where%20is%20Bangladesh';
+  for (const s of ['search where is Bangladesh in Chrome', 'search in Google Chrome where is Bangladesh', 'search on chrome for where is Bangladesh', 'google where is Bangladesh using the chrome browser'])
+    assert.deepEqual(parse(s, apps), [{ do: 'url', url: q, browser: 'chrome' }], s);
+  assert.deepEqual(parse('open github.com in edge', apps), [{ do: 'url', url: 'https://github.com', browser: 'edge' }]);
+  assert.deepEqual(parse('search where is Bangladesh', apps), [{ do: 'url', url: q }]);
+  assert.equal(parse('search how to knit in winter', apps)[0].browser, undefined);
+  assert.equal(parse('open chrome and search where is Bangladesh', apps).length, 2);
+});
+
+test('agent: pages go to the browser in use, or the default if none is open', async () => {
+  const used = [];
+  const go = (desktop) => new Agent({ desktop, ai: {}, openUrl: (u) => used.push(u) }).run('search cats');
+  const open = fakeDesktop({ openUrl: () => 'chrome' });
+  await go(open);
+  assert.equal(open.did('openUrl').length, 1);
+  assert.equal(used.length, 0);
+  await go(fakeDesktop({ openUrl: () => '' }));
+  assert.equal(used.length, 1);
+});
+
 test('safety: risky actions are held, ordinary ones are not', () => {
   assert.ok(assess({ do: 'click' }, { target: 'Send now' }));
   assert.ok(assess({ do: 'click' }, { target: "Don't save" }));

@@ -8,10 +8,19 @@ const MEDIA = {
   mute: 'volumemute', unmute: 'volumemute', play: 'playpause', pause: 'playpause', 'next song': 'nexttrack', 'next track': 'nexttrack',
   'previous song': 'prevtrack', 'previous track': 'prevtrack',
 };
+const BROWSER = '(?:google )?(chrome)|(?:microsoft )?(edge)|(?:mozilla )?(firefox)|(brave)|(opera)|(vivaldi)|(avast)';
 const SITE = /^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)(\/\S*)?$/i;
 
 function normalize(s) {
   return s.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim();
+}
+
+// Takes "in Chrome" off the start or end of a phrase: { text, browser }.
+function takeBrowser(text) {
+  const name = `(?:in|on|using|with) (?:the )?(?:${BROWSER})(?: browser)?`;
+  const m = new RegExp(`^${name} (?:for )?(?=\\S)|\\s${name}$`, 'i').exec(text);
+  if (!m) return { text };
+  return { text: text.replace(m[0], ' ').trim(), browser: m.slice(1).find(Boolean).toLowerCase() };
 }
 
 // Exact name, then prefix, then every word present. Shorter names win ties.
@@ -38,6 +47,12 @@ function parseOne(text, apps) {
   if ((m = /^(minimize|maximize|restore|close)(?: (?:the |this )?window| this)?$/.exec(low))) return { do: 'window', action: m[1] };
   if ((m = /^scroll (up|down|left|right)(?: (\d{1,2}))?$/.exec(low))) return { do: 'scroll', direction: m[1], amount: Number(m[2] || 5) };
   if ((m = /^press ((?:(?:ctrl|control|shift|alt|win)\s*\+\s*)*[a-z0-9]+)$/.exec(low))) return { do: 'key', keys: m[1].replace(/\s/g, '') };
+  if ((m = /^(search|google|open|go to|visit) (.+)$/i.exec(t))) {
+    const { text: rest, browser } = takeBrowser(m[2]);
+    const step = browser && parseOne(`${m[1]} ${rest}`, apps);
+    if (step && step.do === 'url') return { ...step, browser };
+    if (browser) return null;
+  }
   if ((m = /^(?:search|google)(?: (?:in|on) google)?(?: (?:for|the web for|about))? (.+?)(?: (?:in|on) google)?$/i.exec(t))) {
     // "search on YouTube for cats" names another site, so leave it to the AI.
     if (/^(?:in|on) /i.test(m[1])) return null;

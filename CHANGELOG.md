@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Searches and sites open in the browser you used last instead of the Windows default. You can also name one, as in "search cats in Chrome".
+
 ## 0.1.4
 
 - Fixed: typing straight after moving into a password field could slip past the password check.

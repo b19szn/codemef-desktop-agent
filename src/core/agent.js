@@ -46,7 +46,7 @@ class Agent {
     const d = this.desktop;
     switch (step.do) {
       case 'app': this.status(`Opening ${step.name}`); return this.openApp(step);
-      case 'url': return this.openUrl(step.url);
+      case 'url': return this.visit(step.url, step.browser);
       case 'folder': return this.openFolder(step.folder);
       case 'window': return d.call('window', { action: step.action });
       case 'scroll': return d.call('scroll', { direction: step.direction, amount: step.amount });
@@ -72,6 +72,11 @@ class Agent {
       if (win) return d.call('focus', { hwnd: win.hwnd });
     }
     throw new Error(`${name} did not open in time.`);
+  }
+
+  // The browser the user is already using comes first, and the Windows default only if none is open.
+  async visit(url, browser) {
+    if (!(await this.desktop.call('openUrl', { url, browser }))) await this.openUrl(url);
   }
 
   // Waits for the app to be ready for text, keeps existing documents untouched,
@@ -155,7 +160,7 @@ class Agent {
       case 'open_url': {
         const url = new URL(String(a.url));
         if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only http and https addresses can be opened.');
-        await this.openUrl(url.href);
+        await this.visit(url.href, a.browser);
         return this.sleep(1200);
       }
       case 'switch_window': {
